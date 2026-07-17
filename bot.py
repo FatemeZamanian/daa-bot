@@ -1,6 +1,11 @@
 import logging
 import re
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo
+
+IRAN_TZ = ZoneInfo("Asia/Tehran")
+
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatType, ReactionEmoji
@@ -398,7 +403,7 @@ def parse_scheduled_time(text: str) -> datetime | None:
     زمان بر اساس ساعت سیستمِ سروری که ربات روش اجرا میشه محاسبه میشه.
     """
     text = text.strip()
-    now = datetime.now()
+    now = datetime.now(IRAN_TZ)
 
     m = re.match(r"^(امروز|فردا)\s+(\d{1,2}):(\d{2})$", text)
     if m:
@@ -407,13 +412,19 @@ def parse_scheduled_time(text: str) -> datetime | None:
         if not (0 <= hh <= 23 and 0 <= mm <= 59):
             return None
         target_date = now.date() if day_word == "امروز" else (now + timedelta(days=1)).date()
-        return datetime.combine(target_date, datetime.min.time()).replace(hour=hh, minute=mm)
-
+        return datetime.combine(
+    target_date,
+    datetime.min.time(),
+    tzinfo=IRAN_TZ
+).replace(
+    hour=hh,
+    minute=mm
+)
     m2 = re.match(r"^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})$", text)
     if m2:
         y, mo, d, hh, mm = map(int, m2.groups())
         try:
-            return datetime(y, mo, d, hh, mm)
+            return datetime(y, mo, d, hh, mm, tzinfo=IRAN_TZ)
         except ValueError:
             return None
 
@@ -490,7 +501,7 @@ async def newitem_receive_time(update: Update, context: ContextTypes.DEFAULT_TYP
         )
         return NEWITEM_TIME
 
-    if target < datetime.now() - timedelta(minutes=1):
+    if target < datetime.now(IRAN_TZ) - timedelta(minutes=1):
         await update.message.reply_text("این زمان گذشته. یه زمان در آینده بفرستید.")
         return NEWITEM_TIME
 
@@ -555,7 +566,7 @@ async def newitem_cancel_command(update: Update, context: ContextTypes.DEFAULT_T
 
 
 def schedule_item_job(application, item_id: int, scheduled_at: datetime):
-    delay = (scheduled_at - datetime.now()).total_seconds()
+    delay = (scheduled_at - datetime.now(IRAN_TZ)).total_seconds()
     if delay < 0:
         delay = 2  # اگه به هر دلیلی زمان گذشته، تقریبا بلافاصله پست میشه
     application.job_queue.run_once(

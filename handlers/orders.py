@@ -129,10 +129,13 @@ async def order_color_selected(callback: CallbackQuery):
         return
 
     ok = await _finalize_order(callback.bot, product_id, callback.from_user, color, None)
-    await callback.message.edit_text(
-        "✅ سفارش شما ثبت شد." if ok else "⚠️ شما قبلا این محصول رو سفارش داده‌اید."
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+    await callback.answer(
+        "✅ سفارش شما ثبت شد." if ok else "⚠️ شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True
     )
-    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("order:size:"))
@@ -152,7 +155,10 @@ async def order_size_selected(callback: CallbackQuery):
     size = sizes[int(size_idx)]
 
     ok = await _finalize_order(callback.bot, product_id, callback.from_user, color, size)
-    await callback.message.edit_text(
-        "✅ سفارش شما ثبت شد." if ok else "⚠️ شما قبلا این محصول رو سفارش داده‌اید."
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+    await callback.answer(
+        "✅ سفارش شما ثبت شد." if ok else "⚠️ شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True
     )
-    await callback.answer()

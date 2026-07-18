@@ -24,7 +24,6 @@ class AddProduct(StatesGroup):
     colors = State()
     ask_sizes = State()
     sizes = State()
-    code = State()
     confirm = State()
 
 

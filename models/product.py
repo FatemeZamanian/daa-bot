@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Text, DateTime
+from sqlalchemy import Column, Integer, String, Float, Text, DateTime, Boolean
 from sqlalchemy.sql import func
 
 from db import Base
@@ -18,6 +18,10 @@ class Product(Base):
     # فیلدهای اختیاری - به صورت JSON لیست ذخیره می‌شن (ممکنه محصول نداشته باشدشون)
     colors = Column(Text, nullable=True)
     sizes = Column(Text, nullable=True)
-    code = Column(String(100), nullable=True)  # کد یا شماره محصول
+
+    # زمان‌بندی ارسال در گروه - زمان به‌صورت محلی (Asia/Tehran) و بدون tzinfo ذخیره می‌شه
+    scheduled_at = Column(DateTime, nullable=True)
+    posted = Column(Boolean, nullable=False, default=False)
+    group_message_id = Column(Integer, nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

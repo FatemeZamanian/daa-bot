@@ -1,7 +1,58 @@
 from aiogram import Router, F
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import Message
 
+from services import product_service, order_service, user_service
+
 router = Router()
+
+# مکالمه‌ی درون‌حافظه‌ای برای گرفتن نام/آدرس/تلفن از خریدارِ اولی
+# ساختار: {user_id: {"step": "full_name" | "address" | "phone", "data": {...}}}
+_pending_profile: dict[int, dict] = {}
+
+
+async def start_profile_collection(bot, user_id: int) -> None:
+    """بعد از اولین سفارشِ موفق یک کاربر صدا زده میشه تا اطلاعاتش رو در پیوی بگیریم."""
+    _pending_profile[user_id] = {"step": "full_name", "data": {}}
+    try:
+        await bot.send_message(
+            user_id,
+            "سلام 🌸 ممنون بابت خریدتون!\n"
+            "چون این خرید اولتونه، برای تکمیل سفارش چند تا اطلاعات لازم داریم.\n\n"
+            "لطفاً <b>نام و نام‌خانوادگی</b> رو بفرستید:",
+            parse_mode="HTML",
+        )
+    except TelegramForbiddenError:
+        _pending_profile.pop(user_id, None)
+
+
+@router.message(lambda message: bool(message.from_user) and message.from_user.id in _pending_profile)
+async def continue_profile_collection(message: Message):
+    step = _pending_profile[message.from_user.id]
+    text = (message.text or "").strip()
+    if not text:
+        await message.answer("لطفاً به‌صورت متنی ارسال کنید.")
+        return
+
+    if step["step"] == "full_name":
+        step["data"]["full_name"] = text
+        step["step"] = "address"
+        await message.answer("عالی 🙌 حالا <b>آدرس کامل</b> رو بفرستید:", parse_mode="HTML")
+
+    elif step["step"] == "address":
+        step["data"]["address"] = text
+        step["step"] = "phone"
+        await message.answer("و در آخر، <b>شماره تماس</b> رو بفرستید:", parse_mode="HTML")
+
+    elif step["step"] == "phone":
+        await user_service.complete_profile(
+            message.from_user.id,
+            real_name=step["data"]["full_name"],
+            address=step["data"]["address"],
+            phone=text,
+        )
+        _pending_profile.pop(message.from_user.id, None)
+        await message.answer("ممنون! اطلاعاتتون با موفقیت ثبت شد ✅\nسفارشتون به زودی پردازش میشه.")
 
 
 @router.message(F.text == "🛍 محصولات")
@@ -10,6 +61,26 @@ async def show_products(message: Message):
         "محصولات فروشگاه در گروه ما منتشر می‌شن. لطفا گروه رو دنبال کنید و برای خرید "
         "روی دکمه «ثبت سفارش» زیر هر محصول بزنید 🌹"
     )
+
+
+@router.message(F.text == "📦 سفارش‌های من")
+async def my_orders(message: Message):
+    orders = await order_service.get_orders_for_user(message.from_user.id)
+    if not orders:
+        await message.answer("شما هنوز هیچ سفارشی ثبت نکرده‌اید.")
+        return
+
+    blocks = []
+    for o in orders:
+        product = await product_service.get_product(o.product_id)
+        title = product.title if product else "(محصول حذف‌شده)"
+        variant = " / ".join(x for x in [o.color, o.size] if x)
+        variant_text = f" ({variant})" if variant else ""
+        status = "❌ لغوشده توسط ادمین" if o.status == "cancelled" else "✅ فعال"
+        created = o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "-"
+        blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {created}")
+
+    await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))
 
 
 @router.message(F.text == "📞 پشتیبانی")

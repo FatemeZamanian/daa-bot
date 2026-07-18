@@ -6,8 +6,9 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN
 from db import init_db
+from services import scheduler
 
-from handlers import start, common, admin as admin_handlers, products, customer, orders
+from handlers import start, common, admin as admin_handlers, products, admin_orders, orders, customer
 
 
 async def main():
@@ -23,10 +24,15 @@ async def main():
     dp.include_router(common.router)
     dp.include_router(admin_handlers.router)
     dp.include_router(products.router)
+    dp.include_router(admin_orders.router)
     dp.include_router(orders.router)
     dp.include_router(customer.router)
 
     await bot.delete_webhook(drop_pending_updates=True)
+
+    # آیتم‌های زمان‌بندی‌شده‌ای که هنوز پست نشدن (مثلا به‌خاطر ری‌استارت ربات) رو دوباره در صف می‌ذاریم
+    await scheduler.requeue_pending(bot)
+
     await dp.start_polling(bot)
 
 

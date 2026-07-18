@@ -1,13 +1,12 @@
-from aiogram import Router, F, Bot
+from aiogram import Router, F
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, CallbackQuery, InputMediaPhoto
+from aiogram.types import Message, CallbackQuery
 
-from config import ADMIN_IDS, GROUP_ID
+from config import ADMIN_IDS
 from keyboards.admin import admin_main_menu
 from keyboards.products import images_done_keyboard, yes_no_keyboard, confirm_product_keyboard
-from keyboards.orders import order_start_keyboard
-from services import product_service
+from services import product_service, scheduler
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست
@@ -25,6 +24,7 @@ class AddProduct(StatesGroup):
     ask_sizes = State()
     sizes = State()
     confirm = State()
+    schedule_time = State()
 
 
 # ---------- مرحله عنوان ----------
@@ -132,7 +132,7 @@ async def ask_sizes(callback: CallbackQuery, state: FSMContext):
         await callback.message.answer("سایزها رو با کاما (,) از هم جدا کنید. مثال: S, M, L, XL")
     else:
         await state.update_data(sizes=None)
-        await _go_ask_code(callback.message, state)
+        await _show_preview(callback.message, state)
     await callback.answer()
 
 
@@ -140,29 +140,28 @@ async def ask_sizes(callback: CallbackQuery, state: FSMContext):
 async def get_sizes(message: Message, state: FSMContext):
     sizes = [s.strip() for s in message.text.split(",") if s.strip()]
     await state.update_data(sizes=sizes)
-    await _go_ask_code(message, state)
+    await _show_preview(message, state)
 
 
-async def _go_ask_code(message: Message, state: FSMContext):
-    await state.set_state(AddProduct.code)
-    await message.answer("کد یا شماره محصول رو وارد کنید (اختیاری، برای رد شدن بنویسید -):")
-
-
-# ---------- کد محصول و پیش‌نمایش نهایی ----------
-@router.message(AddProduct.code)
-async def get_code(message: Message, state: FSMContext):
-    code = None if message.text.strip() == "-" else message.text.strip()
-    await state.update_data(code=code)
+# ---------- پیش‌نمایش نهایی ----------
+async def _show_preview(message: Message, state: FSMContext):
     await state.set_state(AddProduct.confirm)
 
     data = await state.get_data()
     preview = _build_preview_text(data)
+    images = data["images"]
 
-    media = [InputMediaPhoto(media=file_id) for file_id in data["images"]]
-    media[0].caption = preview
-    media[0].parse_mode = "HTML"
+    if len(images) == 1:
+        await message.answer_photo(images[0], caption=preview, parse_mode="HTML")
+    else:
+        # sendMediaGroup فقط با ۲ تا ۱۰ آیتم کار می‌کنه
+        from aiogram.types import InputMediaPhoto
 
-    await message.answer_media_group(media)
+        media = [InputMediaPhoto(media=file_id) for file_id in images]
+        media[0].caption = preview
+        media[0].parse_mode = "HTML"
+        await message.answer_media_group(media)
+
     await message.answer("مشخصات بالا رو بررسی کنید 👆", reply_markup=confirm_product_keyboard())
 
 
@@ -172,8 +171,6 @@ def _build_preview_text(data: dict) -> str:
         lines.append(data["description"])
         lines.append("")
     lines.append(f"💰 قیمت: {data['price']:,.0f} تومان")
-    if data.get("code"):
-        lines.append(f"🔖 کد محصول: {data['code']}")
     if data.get("colors"):
         lines.append(f"🎨 رنگ‌بندی: {', '.join(data['colors'])}")
     if data.get("sizes"):
@@ -190,8 +187,33 @@ async def cancel_product(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(AddProduct.confirm, F.data == "product_confirm")
 async def confirm_product(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
+    await state.set_state(AddProduct.schedule_time)
+    await callback.message.answer(
+        "چه زمانی این محصول توی گروه پست بشه؟ یکی از این فرمت‌ها رو بفرستید:\n"
+        "• «امروز 18:30»\n"
+        "• «فردا 09:00»\n"
+        "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)"
+    )
+    await callback.answer()
 
+
+# ---------- زمان‌بندی ارسال در گروه ----------
+@router.message(AddProduct.schedule_time)
+async def get_schedule_time(message: Message, state: FSMContext):
+    target = scheduler.parse_scheduled_time(message.text)
+
+    if target is None:
+        await message.answer(
+            "فرمت زمان قابل تشخیص نبود 🤔 یکی از این‌ها رو امتحان کنید:\n"
+            "«امروز 18:30» یا «فردا 09:00» یا «2026-07-30 18:30»"
+        )
+        return
+
+    if target < scheduler.now_local():
+        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+        return
+
+    data = await state.get_data()
     product = await product_service.create_product(
         title=data["title"],
         description=data.get("description"),
@@ -199,29 +221,13 @@ async def confirm_product(callback: CallbackQuery, state: FSMContext):
         images=data["images"],
         colors=data.get("colors"),
         sizes=data.get("sizes"),
-        code=data.get("code"),
+        scheduled_at=target.replace(tzinfo=None),
     )
 
-    await _post_product_to_group(callback.bot, product, data)
+    scheduler.schedule_product_post(message.bot, product.id, target)
 
     await state.clear()
-    await callback.message.answer(
-        "✅ محصول با موفقیت ثبت و در گروه ارسال شد.", reply_markup=admin_main_menu()
-    )
-    await callback.answer()
-
-
-async def _post_product_to_group(bot: Bot, product, data: dict):
-    """عکس‌ها رو به صورت آلبوم و بعد یک پیام متنی با دکمه شیشه‌ای «ثبت سفارش» در گروه ارسال می‌کند."""
-    media = [InputMediaPhoto(media=file_id) for file_id in data["images"]]
-    await bot.send_media_group(GROUP_ID, media)
-
-    caption = _build_preview_text(data) + "\n\nبرای ثبت سفارش روی دکمه زیر بزنید 👇"
-    sent = await bot.send_message(GROUP_ID, caption, parse_mode="HTML")
-
-    # چون callback_data به آیدی همین پیام نیاز داره، اول پیام رو می‌فرستیم بعد دکمه رو اضافه می‌کنیم
-    await bot.edit_message_reply_markup(
-        chat_id=GROUP_ID,
-        message_id=sent.message_id,
-        reply_markup=order_start_keyboard(product.id, sent.message_id),
+    await message.answer(
+        f"✅ محصول ثبت شد و سرِ ساعت {target.strftime('%Y-%m-%d %H:%M')} خودکار توی گروه پست میشه.",
+        reply_markup=admin_main_menu(),
     )

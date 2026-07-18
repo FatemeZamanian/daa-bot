@@ -17,4 +17,7 @@ class Order(Base):
     color = Column(String(100), nullable=True)
     size = Column(String(100), nullable=True)
 
+    # active | cancelled - فقط ادمین می‌تونه لغو کنه
+    status = Column(String(20), nullable=False, default="active")
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())

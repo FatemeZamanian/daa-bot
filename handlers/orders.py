@@ -1,5 +1,4 @@
 from aiogram import Router, F
-from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import CallbackQuery
 
 from config import GROUP_ID
@@ -18,10 +17,8 @@ async def refresh_product_message(bot, product_id: int) -> None:
     orders = await order_service.get_active_orders_for_product(product_id)
     buyers = []
     for i, o in enumerate(orders, start=1):
-        name = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
-        variant = " / ".join(x for x in [o.color, o.size] if x)
-        variant_text = f" ({variant})" if variant else ""
-        buyers.append(f"{i}. 👤 {name} — <code>{o.user_id}</code>{variant_text}")
+        handle = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
+        buyers.append(f"{i}. {handle}")
 
     caption = product_service.build_caption(product, buyers)
     try:
@@ -37,22 +34,8 @@ async def refresh_product_message(bot, product_id: int) -> None:
         pass
 
 
-async def _warn_unknown_user(callback: CallbackQuery) -> None:
-    """وقتی کاربری که هیچ‌وقت /start نزده می‌خواد سفارش ثبت کنه، داخل گروه اخطار می‌دیم و سفارش ثبت نمیشه."""
-    user = callback.from_user
-    mention = f"@{user.username}" if user.username else user.full_name
-
-    try:
-        me = await callback.bot.get_me()
-        link = f"https://t.me/{me.username}?start=1"
-        await callback.bot.send_message(
-            callback.message.chat.id,
-            f"⚠️ {mention} عزیز، برای ثبت سفارش ابتدا باید ربات رو استارت کنید، بعد دوباره روی دکمه بزنید:\n{link}",
-        )
-    except Exception:
-        pass
-
-    await callback.answer("ابتدا باید ربات رو استارت کنید، بعد دوباره تلاش کنید.", show_alert=True)
+def _mention(user) -> str:
+    return f"@{user.username}" if user.username else user.full_name
 
 
 async def _finalize_order(bot, product_id: int, user, color, size) -> bool:
@@ -70,6 +53,9 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> bool:
 
     await refresh_product_message(bot, product_id)
 
+    # اگه خرید اولِ این کاربره، سعی می‌کنیم در پیوی اطلاعاتش رو بگیریم.
+    # اگه ربات رو استارت نزده باشه و نشه پیوی داد، این مرحله فقط بی‌صدا رد میشه
+    # و ثبتِ خودِ سفارش (که همین الان انجام شد) هیچ وابستگی‌ای به این مرحله نداره.
     if not await user_service.is_profile_completed(user.id):
         from handlers.customer import start_profile_collection
 
@@ -89,33 +75,28 @@ async def order_start(callback: CallbackQuery):
         return
 
     user = callback.from_user
-    if not await user_service.is_known(user.id):
-        await _warn_unknown_user(callback)
+    if not user.username:
+        await callback.answer(
+            "برای ثبت سفارش باید یک یوزرنیم (Username) برای اکانت تلگرام‌تون تنظیم کنید "
+            "(تنظیمات ⟵ ویرایش پروفایل ⟵ Username) و بعد دوباره روی دکمه بزنید.",
+            show_alert=True,
+        )
         return
 
     colors = product_service.get_colors(product)
     sizes = product_service.get_sizes(product)
 
     if colors or sizes:
-        # اگر محصول رنگ یا سایز داشته باشه، انتخاب اونها رو در پیوی کاربر انجام می‌دیم
-        try:
-            if colors:
-                await callback.bot.send_message(
-                    user.id,
-                    f"سفارش «{product.title}»\nلطفا رنگ مورد نظر رو انتخاب کنید:",
-                    reply_markup=color_select_keyboard(product_id, colors),
-                )
-            else:
-                await callback.bot.send_message(
-                    user.id,
-                    f"سفارش «{product.title}»\nلطفا سایز مورد نظر رو انتخاب کنید:",
-                    reply_markup=size_select_keyboard(product_id, "-", sizes),
-                )
-        except TelegramForbiddenError:
-            await _warn_unknown_user(callback)
-            return
+        # انتخاب رنگ/سایز همینجا داخل گروه انجام میشه (به‌صورت ریپلای روی پست محصول)، نه در پیوی
+        if colors:
+            text = f"{_mention(user)} لطفا رنگ مورد نظرتون برای «{product.title}» رو انتخاب کنید:"
+            keyboard = color_select_keyboard(product_id, user.id, colors)
+        else:
+            text = f"{_mention(user)} لطفا سایز مورد نظرتون برای «{product.title}» رو انتخاب کنید:"
+            keyboard = size_select_keyboard(product_id, user.id, "-", sizes)
 
-        await callback.answer("جهت ادامه ثبت سفارش به پیوی ربات مراجعه کنید 📩", show_alert=True)
+        await callback.message.reply(text, reply_markup=keyboard)
+        await callback.answer()
         return
 
     # محصول بدون رنگ و سایز - مستقیم ثبت می‌شه
@@ -127,8 +108,12 @@ async def order_start(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("order:color:"))
 async def order_color_selected(callback: CallbackQuery):
-    _, _, product_id, color_idx = callback.data.split(":")
-    product_id = int(product_id)
+    _, _, product_id, target_user_id, color_idx = callback.data.split(":")
+    product_id, target_user_id = int(product_id), int(target_user_id)
+
+    if callback.from_user.id != target_user_id:
+        await callback.answer("این دکمه برای شما نیست.", show_alert=True)
+        return
 
     product = await product_service.get_product(product_id)
     colors = product_service.get_colors(product)
@@ -138,7 +123,7 @@ async def order_color_selected(callback: CallbackQuery):
     if sizes:
         await callback.message.edit_text(
             f"رنگ انتخاب‌شده: {color}\nحالا سایز مورد نظر رو انتخاب کنید:",
-            reply_markup=size_select_keyboard(product_id, color_idx, sizes),
+            reply_markup=size_select_keyboard(product_id, target_user_id, color_idx, sizes),
         )
         await callback.answer()
         return
@@ -152,8 +137,12 @@ async def order_color_selected(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("order:size:"))
 async def order_size_selected(callback: CallbackQuery):
-    _, _, product_id, color_idx, size_idx = callback.data.split(":")
-    product_id = int(product_id)
+    _, _, product_id, target_user_id, color_idx, size_idx = callback.data.split(":")
+    product_id, target_user_id = int(product_id), int(target_user_id)
+
+    if callback.from_user.id != target_user_id:
+        await callback.answer("این دکمه برای شما نیست.", show_alert=True)
+        return
 
     product = await product_service.get_product(product_id)
     colors = product_service.get_colors(product)

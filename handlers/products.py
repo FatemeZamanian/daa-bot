@@ -1,3 +1,5 @@
+import re
+
 from aiogram import Router, F
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
@@ -101,7 +103,7 @@ async def ask_colors(callback: CallbackQuery, state: FSMContext):
     answer = callback.data.split(":")[1]
     if answer == "yes":
         await state.set_state(AddProduct.colors)
-        await callback.message.answer("رنگ‌ها رو با کاما (,) از هم جدا کنید. مثال: قرمز, آبی, سبز")
+        await callback.message.answer("رنگ‌ها رو با خط تیره (-) از هم جدا کنید. مثال: قرمز-آبی-سبز")
     else:
         await state.update_data(colors=None)
         await _go_ask_sizes(callback.message, state)
@@ -110,7 +112,7 @@ async def ask_colors(callback: CallbackQuery, state: FSMContext):
 
 @router.message(AddProduct.colors)
 async def get_colors(message: Message, state: FSMContext):
-    colors = [c.strip() for c in message.text.split(",") if c.strip()]
+    colors = [c.strip() for c in re.split(r"[-–—]", message.text) if c.strip()]
     await state.update_data(colors=colors)
     await _go_ask_sizes(message, state)
 
@@ -129,7 +131,7 @@ async def ask_sizes(callback: CallbackQuery, state: FSMContext):
     answer = callback.data.split(":")[1]
     if answer == "yes":
         await state.set_state(AddProduct.sizes)
-        await callback.message.answer("سایزها رو با کاما (,) از هم جدا کنید. مثال: S, M, L, XL")
+        await callback.message.answer("سایزها رو با خط تیره (-) از هم جدا کنید. مثال: S-M-L-XL")
     else:
         await state.update_data(sizes=None)
         await _show_preview(callback.message, state)
@@ -138,7 +140,7 @@ async def ask_sizes(callback: CallbackQuery, state: FSMContext):
 
 @router.message(AddProduct.sizes)
 async def get_sizes(message: Message, state: FSMContext):
-    sizes = [s.strip() for s in message.text.split(",") if s.strip()]
+    sizes = [s.strip() for s in re.split(r"[-–—]", message.text) if s.strip()]
     await state.update_data(sizes=sizes)
     await _show_preview(message, state)
 

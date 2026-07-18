@@ -15,19 +15,20 @@ def order_start_keyboard(product_id: int) -> InlineKeyboardMarkup:
     )
 
 
-def color_select_keyboard(product_id: int, colors: list[str]) -> InlineKeyboardMarkup:
+def color_select_keyboard(product_id: int, user_id: int, colors: list[str]) -> InlineKeyboardMarkup:
+    """کیبورد انتخاب رنگ - داخل خودِ گروه (به‌عنوان ریپلای روی پست محصول) نشون داده میشه."""
     rows = [
-        [InlineKeyboardButton(text=color, callback_data=f"order:color:{product_id}:{idx}")]
+        [InlineKeyboardButton(text=color, callback_data=f"order:color:{product_id}:{user_id}:{idx}")]
         for idx, color in enumerate(colors)
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def size_select_keyboard(product_id: int, color_idx, sizes: list[str]) -> InlineKeyboardMarkup:
+def size_select_keyboard(product_id: int, user_id: int, color_idx, sizes: list[str]) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton(
-                text=size, callback_data=f"order:size:{product_id}:{color_idx}:{idx}"
+                text=size, callback_data=f"order:size:{product_id}:{user_id}:{color_idx}:{idx}"
             )
         ]
         for idx, size in enumerate(sizes)

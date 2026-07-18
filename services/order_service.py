@@ -1,7 +1,25 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from db import async_session
 from models.order import Order
+from models.product import Product
+
+
+async def is_sold_out(product_id: int) -> bool:
+    """آیا ظرفیت سفارش‌های فعال محصول پر شده است؟"""
+    async with async_session() as session:
+        product = await session.get(Product, product_id)
+        if product is None:
+            return True
+        if product.max_orders is None:
+            return False
+
+        active_orders_count = await session.scalar(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.product_id == product_id, Order.status == "active")
+        )
+        return active_orders_count >= product.max_orders
 
 
 async def create_order(
@@ -11,12 +29,24 @@ async def create_order(
     full_name: str | None,
     color: str | None = None,
     size: str | None = None,
-) -> Order | None:
+) -> tuple[Order | None, str]:
     """
     یک سفارش جدید ثبت می‌کند.
-    اگر همین کاربر قبلا همین محصول با همین رنگ/سایز رو (به‌صورت فعال) سفارش داده باشه، None برمی‌گردونه.
+    وضعیت خروجی یکی از created، duplicate یا sold_out است.
     """
     async with async_session() as session:
+        product = await session.get(Product, product_id)
+        if product is None:
+            return None, "sold_out"
+
+        active_orders_count = await session.scalar(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.product_id == product_id, Order.status == "active")
+        )
+        if product.max_orders is not None and active_orders_count >= product.max_orders:
+            return None, "sold_out"
+
         existing = await session.execute(
             select(Order).where(
                 Order.product_id == product_id,
@@ -27,7 +57,7 @@ async def create_order(
             )
         )
         if existing.scalar_one_or_none():
-            return None
+            return None, "duplicate"
 
         order = Order(
             product_id=product_id,
@@ -40,7 +70,7 @@ async def create_order(
         session.add(order)
         await session.commit()
         await session.refresh(order)
-        return order
+        return order, "created"
 
 
 async def get_active_orders_for_product(product_id: int) -> list[Order]:

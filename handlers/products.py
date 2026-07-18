@@ -7,19 +7,28 @@ from aiogram.types import Message, CallbackQuery
 
 from config import ADMIN_IDS
 from keyboards.admin import admin_main_menu
-from keyboards.products import images_done_keyboard, yes_no_keyboard, confirm_product_keyboard
+from keyboards.products import (
+    images_done_keyboard,
+    yes_no_keyboard,
+    confirm_product_keyboard,
+    currency_select_keyboard,
+)
 from services import product_service, scheduler
 
 router = Router()
-# این روتر فقط برای ادمین‌هاست
+# این روتر فقط برای ادمین‌هاست و فقط توی پیوی - این جلوی نشتِ فلوی افزودن محصول داخل گروه رو می‌گیره
 router.message.filter(F.from_user.id.in_(ADMIN_IDS))
+router.message.filter(F.chat.type == "private")
 router.callback_query.filter(F.from_user.id.in_(ADMIN_IDS))
+router.callback_query.filter(F.message.chat.type == "private")
 
 
 class AddProduct(StatesGroup):
     title = State()
     description = State()
+    currency = State()
     price = State()
+    max_orders = State()
     images = State()
     ask_colors = State()
     colors = State()
@@ -42,8 +51,18 @@ async def get_title(message: Message, state: FSMContext):
 async def get_description(message: Message, state: FSMContext):
     description = None if message.text.strip() == "-" else message.text
     await state.update_data(description=description)
+    await state.set_state(AddProduct.currency)
+    await message.answer("واحد ارزی قیمت این محصول رو انتخاب کنید:", reply_markup=currency_select_keyboard())
+
+
+# ---------- مرحله واحد ارزی ----------
+@router.callback_query(AddProduct.currency, F.data.startswith("currency:"))
+async def get_currency(callback: CallbackQuery, state: FSMContext):
+    currency = callback.data.split(":", 1)[1]
+    await state.update_data(currency=currency)
     await state.set_state(AddProduct.price)
-    await message.answer("قیمت محصول رو به تومان و فقط با عدد وارد کنید (مثال: 250000):")
+    await callback.message.answer(f"قیمت محصول رو به «{currency}» و فقط با عدد وارد کنید (مثال: 250):")
+    await callback.answer()
 
 
 # ---------- مرحله قیمت ----------
@@ -52,10 +71,26 @@ async def get_price(message: Message, state: FSMContext):
     try:
         price = float(message.text.replace(",", "").strip())
     except ValueError:
-        await message.answer("لطفا فقط عدد وارد کنید. مثال: 250000")
+        await message.answer("لطفا فقط عدد وارد کنید. مثال: 250")
         return
 
-    await state.update_data(price=price, images=[])
+    await state.update_data(price=price)
+    await state.set_state(AddProduct.max_orders)
+    await message.answer("حداکثر تعداد نفراتی که می‌تونن این محصول رو سفارش بدن چقدره؟")
+
+
+# ---------- مرحله ظرفیت سفارش ----------
+@router.message(AddProduct.max_orders)
+async def get_max_orders(message: Message, state: FSMContext):
+    try:
+        max_orders = int(message.text.strip())
+        if max_orders < 1:
+            raise ValueError
+    except ValueError:
+        await message.answer("لطفاً یک عدد صحیحِ بزرگ‌تر از صفر وارد کنید. مثال: 10")
+        return
+
+    await state.update_data(max_orders=max_orders, images=[])
     await state.set_state(AddProduct.images)
     await message.answer(
         "حالا عکس‌های محصول رو ارسال کنید (می‌تونید چند عکس پشت سر هم بفرستید).\n"
@@ -171,7 +206,8 @@ def _build_preview_text(data: dict) -> str:
     if data.get("description"):
         lines.append(data["description"])
         lines.append("")
-    lines.append(f"💰 قیمت: {data['price']:,.0f} تومان")
+    lines.append(f"💰 قیمت: {data['price']:,.0f} {data['currency']}")
+    lines.append(f"👥 ظرفیت سفارش: {data['max_orders']} نفر")
     if data.get("colors"):
         lines.append(f"🎨 رنگ‌بندی: {', '.join(data['colors'])}")
     if data.get("sizes"):
@@ -219,6 +255,8 @@ async def get_schedule_time(message: Message, state: FSMContext):
         title=data["title"],
         description=data.get("description"),
         price=data["price"],
+        currency=data["currency"],
+        max_orders=data["max_orders"],
         images=data["images"],
         colors=data.get("colors"),
         sizes=data.get("sizes"),

@@ -6,7 +6,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN
 from db import init_db
-from services import scheduler
+from services import product_service, scheduler
 
 from handlers import start, common, admin as admin_handlers, products, admin_orders, orders, customer
 
@@ -32,6 +32,8 @@ async def main():
 
     # آیتم‌های زمان‌بندی‌شده‌ای که هنوز پست نشدن (مثلا به‌خاطر ری‌استارت ربات) رو دوباره در صف می‌ذاریم
     await scheduler.requeue_pending(bot)
+    # دکمه‌های سفارش پست‌های قبلی را هم دوباره اعمال می‌کنیم.
+    await product_service.restore_order_buttons(bot)
 
     await dp.start_polling(bot)
 

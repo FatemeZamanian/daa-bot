@@ -3,7 +3,12 @@ from aiogram.types import CallbackQuery
 
 from config import GROUP_ID
 from services import product_service, order_service, user_service
-from keyboards.orders import order_start_keyboard, color_select_keyboard, size_select_keyboard
+from keyboards.orders import (
+    order_start_keyboard,
+    color_select_keyboard,
+    size_select_keyboard,
+    start_bot_prompt_keyboard,
+)
 
 router = Router()
 
@@ -14,33 +19,41 @@ async def refresh_product_message(bot, product_id: int) -> None:
     if product is None or not product.group_message_id:
         return
 
-    orders = await order_service.get_active_orders_for_product(product_id)
-    buyers = []
-    for i, o in enumerate(orders, start=1):
-        handle = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
-        buyers.append(f"{i}. {handle}")
-
-    caption = product_service.build_caption(product, buyers)
+    caption = await product_service.build_caption_with_buyers(product)
     try:
-        await bot.edit_message_text(
+        await bot.edit_message_caption(
             chat_id=GROUP_ID,
             message_id=product.group_message_id,
-            text=caption,
+            caption=caption,
             parse_mode="HTML",
             reply_markup=order_start_keyboard(product_id),
         )
     except Exception:
-        # مثلا اگر پیام قبلا حذف شده باشه، جلوی کرش کردن ربات رو می‌گیریم
-        pass
+        # پست‌های قدیمی‌تر ممکنه پیام متنی بوده باشن، پس با API متن دوباره تلاش می‌کنیم.
+        try:
+            await bot.edit_message_text(
+                chat_id=GROUP_ID,
+                message_id=product.group_message_id,
+                text=caption,
+                parse_mode="HTML",
+                reply_markup=order_start_keyboard(product_id),
+            )
+        except Exception:
+            pass
 
 
 def _mention(user) -> str:
     return f"@{user.username}" if user.username else user.full_name
 
 
-async def _finalize_order(bot, product_id: int, user, color, size) -> bool:
-    """سفارش رو ثبت و پیام گروه رو به‌روز می‌کند. اگر تکراری باشد False برمی‌گرداند."""
-    order = await order_service.create_order(
+async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str, bool]:
+    """
+    سفارش رو ثبت و پیام گروه رو به‌روز می‌کند.
+    خروجی: (status, dm_ok)
+      - status: یکی از created، duplicate یا sold_out
+      - dm_ok: اگر نیاز به تکمیل پروفایل بود ولی نتوانستیم در پیوی پیام بدیم (کاربر ربات رو استارت نزده) False
+    """
+    order, status = await order_service.create_order(
         product_id=product_id,
         user_id=user.id,
         username=user.username,
@@ -49,19 +62,33 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> bool:
         size=size,
     )
     if order is None:
-        return False
+        return status, True
 
     await refresh_product_message(bot, product_id)
 
     # اگه خرید اولِ این کاربره، سعی می‌کنیم در پیوی اطلاعاتش رو بگیریم.
-    # اگه ربات رو استارت نزده باشه و نشه پیوی داد، این مرحله فقط بی‌صدا رد میشه
-    # و ثبتِ خودِ سفارش (که همین الان انجام شد) هیچ وابستگی‌ای به این مرحله نداره.
+    # اگه ربات رو استارت نزده باشه و نشه پیوی داد، به کاربر (همینجا در گروه، در
+    # پاسخ مستقیم به همین اقدامش) یه دکمه‌ی «شروع ربات» می‌دیم تا با یک تپ ادامه بده.
+    dm_ok = True
     if not await user_service.is_profile_completed(user.id):
         from handlers.customer import start_profile_collection
 
-        await start_profile_collection(bot, user.id)
+        dm_ok = await start_profile_collection(bot, user.id)
 
-    return True
+    return status, dm_ok
+
+
+async def _prompt_start_bot_if_needed(bot, chat_id: int, user, dm_ok: bool) -> None:
+    """اگه نتونستیم در پیوی به کاربر پیام بدیم، همینجا (در همون چتی که سفارش ثبت شد) یه دکمه‌ی شروع میدیم."""
+    if dm_ok:
+        return
+    bot_info = await bot.get_me()
+    await bot.send_message(
+        chat_id,
+        f"{_mention(user)} سفارشتون ثبت شد ✅ برای تکمیل سفارش (ثبت نام، آدرس و شماره تماس) "
+        "لطفاً یک‌بار روی دکمه زیر بزنید و ربات رو استارت کنید 👇",
+        reply_markup=start_bot_prompt_keyboard(bot_info.username),
+    )
 
 
 @router.callback_query(F.data.startswith("order:start:"))
@@ -72,6 +99,10 @@ async def order_start(callback: CallbackQuery):
     product = await product_service.get_product(product_id)
     if not product:
         await callback.answer("این محصول دیگر موجود نیست.", show_alert=True)
+        return
+
+    if await order_service.is_sold_out(product_id):
+        await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
         return
 
     user = callback.from_user
@@ -100,10 +131,17 @@ async def order_start(callback: CallbackQuery):
         return
 
     # محصول بدون رنگ و سایز - مستقیم ثبت می‌شه
-    ok = await _finalize_order(callback.bot, product_id, user, None, None)
+    status, dm_ok = await _finalize_order(callback.bot, product_id, user, None, None)
     await callback.answer(
-        "سفارش شما ثبت شد ✅" if ok else "شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True
+        "سفارش شما ثبت شد ✅"
+        if status == "created"
+        else "این محصول تمام شده است."
+        if status == "sold_out"
+        else "شما قبلا این محصول رو سفارش داده‌اید.",
+        show_alert=True,
     )
+    if status == "created":
+        await _prompt_start_bot_if_needed(callback.bot, callback.message.chat.id, user, dm_ok)
 
 
 @router.callback_query(F.data.startswith("order:color:"))
@@ -128,14 +166,24 @@ async def order_color_selected(callback: CallbackQuery):
         await callback.answer()
         return
 
-    ok = await _finalize_order(callback.bot, product_id, callback.from_user, color, None)
+    status, dm_ok = await _finalize_order(
+        callback.bot, product_id, callback.from_user, color, None
+    )
+    chat_id = callback.message.chat.id
     try:
         await callback.message.delete()
     except Exception:
         pass
     await callback.answer(
-        "✅ سفارش شما ثبت شد." if ok else "⚠️ شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True
+        "✅ سفارش شما ثبت شد."
+        if status == "created"
+        else "⛔ این محصول تمام شده است."
+        if status == "sold_out"
+        else "⚠️ شما قبلا این محصول رو سفارش داده‌اید.",
+        show_alert=True,
     )
+    if status == "created":
+        await _prompt_start_bot_if_needed(callback.bot, chat_id, callback.from_user, dm_ok)
 
 
 @router.callback_query(F.data.startswith("order:size:"))
@@ -154,11 +202,21 @@ async def order_size_selected(callback: CallbackQuery):
     color = colors[int(color_idx)] if color_idx != "-" else None
     size = sizes[int(size_idx)]
 
-    ok = await _finalize_order(callback.bot, product_id, callback.from_user, color, size)
+    status, dm_ok = await _finalize_order(
+        callback.bot, product_id, callback.from_user, color, size
+    )
+    chat_id = callback.message.chat.id
     try:
         await callback.message.delete()
     except Exception:
         pass
     await callback.answer(
-        "✅ سفارش شما ثبت شد." if ok else "⚠️ شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True
+        "✅ سفارش شما ثبت شد."
+        if status == "created"
+        else "⛔ این محصول تمام شده است."
+        if status == "sold_out"
+        else "⚠️ شما قبلا این محصول رو سفارش داده‌اید.",
+        show_alert=True,
     )
+    if status == "created":
+        await _prompt_start_bot_if_needed(callback.bot, chat_id, callback.from_user, dm_ok)

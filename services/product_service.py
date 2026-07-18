@@ -2,7 +2,6 @@ import json
 from datetime import datetime
 
 from aiogram import Bot
-from aiogram.types import InputMediaPhoto
 from sqlalchemy import select
 
 from db import async_session
@@ -13,6 +12,8 @@ async def create_product(
     title: str,
     description: str | None,
     price: float,
+    currency: str,
+    max_orders: int,
     images: list[str],
     colors: list[str] | None = None,
     sizes: list[str] | None = None,
@@ -23,6 +24,8 @@ async def create_product(
             title=title,
             description=description,
             price=price,
+            currency=currency,
+            max_orders=max_orders,
             images=json.dumps(images),
             colors=json.dumps(colors) if colors else None,
             sizes=json.dumps(sizes) if sizes else None,
@@ -42,6 +45,15 @@ async def get_product(product_id: int) -> Product | None:
 async def get_all_products() -> list[Product]:
     async with async_session() as session:
         result = await session.execute(select(Product).order_by(Product.id.desc()))
+        return list(result.scalars().all())
+
+
+async def get_posted_products() -> list[Product]:
+    """محصولاتی که همین الان توی گروه پست شده‌ن و قابل سفارش هستن (برای نمایش در پیوی به کاربر جدید)."""
+    async with async_session() as session:
+        result = await session.execute(
+            select(Product).where(Product.posted.is_(True)).order_by(Product.id.desc())
+        )
         return list(result.scalars().all())
 
 
@@ -80,7 +92,7 @@ def build_caption(product: Product, buyers: list[str] | None = None) -> str:
     if product.description:
         lines.append(product.description)
         lines.append("")
-    lines.append(f"💰 قیمت: {product.price:,.0f} تومان")
+    lines.append(f"💰 قیمت: {product.price:,.0f} {product.currency}")
 
     colors = get_colors(product)
     sizes = get_sizes(product)
@@ -99,22 +111,55 @@ def build_caption(product: Product, buyers: list[str] | None = None) -> str:
     return "\n".join(lines)
 
 
+async def build_caption_with_buyers(product: Product) -> str:
+    """کپشن محصول رو همراه با لیست به‌روزِ سفارش‌دهندگان فعال می‌سازه."""
+    from services import order_service
+
+    orders = await order_service.get_active_orders_for_product(product.id)
+    buyers = []
+    for i, o in enumerate(orders, start=1):
+        handle = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
+        buyers.append(f"{i}. {handle}")
+    return build_caption(product, buyers)
+
+
 async def post_to_group(bot: Bot, product: Product):
-    """عکس‌ها رو ارسال می‌کنه و بعد یک پیام متنی با دکمه شیشه‌ای «ثبت سفارش» در گروه می‌ذاره."""
+    """محصول را طوری پست می‌کند که دکمه سفارش به خودِ تصویر/متن محصول متصل باشد."""
     from config import GROUP_ID
     from keyboards.orders import order_start_keyboard
 
     images = get_images(product)
-    if len(images) == 1:
-        await bot.send_photo(GROUP_ID, images[0])
-    elif images:
-        # sendMediaGroup فقط با ۲ تا ۱۰ آیتم کار می‌کنه
-        media = [InputMediaPhoto(media=file_id) for file_id in images]
-        await bot.send_media_group(GROUP_ID, media)
-
     caption = build_caption(product)
-    sent = await bot.send_message(
-        GROUP_ID, caption, parse_mode="HTML", reply_markup=order_start_keyboard(product.id)
-    )
+    keyboard = order_start_keyboard(product.id)
+
+    if images:
+        # دکمه را به اولین تصویر وصل می‌کنیم؛ بنابراین اعضای جدید هم همراه خودِ محصول می‌بینندش.
+        sent = await bot.send_photo(
+            GROUP_ID, images[0], caption=caption, parse_mode="HTML", reply_markup=keyboard
+        )
+        for image in images[1:]:
+            await bot.send_photo(GROUP_ID, image)
+    else:
+        sent = await bot.send_message(GROUP_ID, caption, parse_mode="HTML", reply_markup=keyboard)
+
     await mark_posted(product.id, sent.message_id)
     return sent
+
+
+async def restore_order_buttons(bot: Bot) -> None:
+    """دکمه‌ی سفارش همه‌ی پست‌های قدیمیِ ثبت‌شده را دوباره روی پیام محصول اعمال می‌کند."""
+    from config import GROUP_ID
+    from keyboards.orders import order_start_keyboard
+
+    for product in await get_posted_products():
+        if not product.group_message_id:
+            continue
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=GROUP_ID,
+                message_id=product.group_message_id,
+                reply_markup=order_start_keyboard(product.id),
+            )
+        except Exception:
+            # اگر پست حذف شده باشد یا ربات اجازه‌ی ویرایش نداشته باشد، بقیه‌ی محصولات ادامه دارند.
+            continue

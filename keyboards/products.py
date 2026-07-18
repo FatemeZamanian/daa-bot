@@ -1,5 +1,17 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
+# واحدهای ارزی قابل انتخاب برای قیمت‌گذاری محصول
+CURRENCIES = ["لیر", "درهم", "پوند", "یورو", "دلار"]
+
+
+def currency_select_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=currency, callback_data=f"currency:{currency}")]
+            for currency in CURRENCIES
+        ]
+    )
+
 
 def images_done_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(

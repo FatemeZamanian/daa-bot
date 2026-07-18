@@ -1,9 +1,11 @@
-from aiogram import Router
+from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
 
 router = Router()
+# دستورات عمومی مثل /cancel فقط توی پیوی معنا دارن
+router.message.filter(F.chat.type == "private")
 
 
 @router.message(Command("cancel"))

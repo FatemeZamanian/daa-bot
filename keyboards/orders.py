@@ -15,6 +15,20 @@ def order_start_keyboard(product_id: int) -> InlineKeyboardMarkup:
     )
 
 
+def start_bot_prompt_keyboard(bot_username: str) -> InlineKeyboardMarkup:
+    """دکمه‌ی دیپ‌لینک برای شروع ربات در پیوی، وقتی نتونستیم مستقیم پیام بدیم."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🚀 شروع ربات در پیوی",
+                    url=f"https://t.me/{bot_username}?start=profile",
+                )
+            ]
+        ]
+    )
+
+
 def color_select_keyboard(product_id: int, user_id: int, colors: list[str]) -> InlineKeyboardMarkup:
     """کیبورد انتخاب رنگ - داخل خودِ گروه (به‌عنوان ریپلای روی پست محصول) نشون داده میشه."""
     rows = [

@@ -5,9 +5,11 @@ from config import ADMIN_IDS
 from services import order_service, product_service
 
 router = Router()
-# این روتر فقط برای ادمین‌هاست
+# این روتر فقط برای ادمین‌هاست و فقط توی پیوی
 router.message.filter(F.from_user.id.in_(ADMIN_IDS))
+router.message.filter(F.chat.type == "private")
 router.callback_query.filter(F.from_user.id.in_(ADMIN_IDS))
+router.callback_query.filter(F.message.chat.type == "private")
 
 
 def _order_text(order, product_title: str) -> str:

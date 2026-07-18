@@ -5,8 +5,9 @@ from aiogram.types import Message
 from config import ADMIN_IDS
 
 router = Router()
-# این روتر فقط برای ادمین‌هاست
+# این روتر فقط برای ادمین‌هاست و فقط توی پیوی - این جلوی نشتِ فلوهای مدیریتی داخل گروه رو می‌گیره
 router.message.filter(F.from_user.id.in_(ADMIN_IDS))
+router.message.filter(F.chat.type == "private")
 
 
 @router.message(F.text == "➕ افزودن محصول")
@@ -30,5 +31,5 @@ async def list_products(message: Message):
         await message.answer("هنوز هیچ محصولی ثبت نشده است.")
         return
 
-    lines = [f"#{p.id} - {p.title} - {p.price:,.0f} تومان" for p in products]
+    lines = [f"#{p.id} - {p.title} - {p.price:,.0f} {p.currency}" for p in products]
     await message.answer("📦 لیست محصولات:\n\n" + "\n".join(lines))

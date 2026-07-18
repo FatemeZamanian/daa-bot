@@ -11,6 +11,10 @@ class Product(Base):
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
     price = Column(Float, nullable=False)
+    # واحد ارزی قیمت - یکی از: لیر، درهم، پوند، یورو، دلار
+    currency = Column(String(20), nullable=False, default="لیر")
+    # حداکثر تعداد سفارش فعال برای محصول
+    max_orders = Column(Integer, nullable=True)
 
     # لیست file_id عکس‌های تلگرام به صورت JSON
     images = Column(Text, nullable=True)

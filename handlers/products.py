@@ -157,9 +157,8 @@ async def _show_preview(message: Message, state: FSMContext):
         # sendMediaGroup فقط با ۲ تا ۱۰ آیتم کار می‌کنه
         from aiogram.types import InputMediaPhoto
 
-        media = [InputMediaPhoto(media=file_id) for file_id in images]
-        media[0].caption = preview
-        media[0].parse_mode = "HTML"
+        media = [InputMediaPhoto(media=images[0], caption=preview, parse_mode="HTML")]
+        media += [InputMediaPhoto(media=file_id) for file_id in images[1:]]
         await message.answer_media_group(media)
 
     await message.answer("مشخصات بالا رو بررسی کنید 👆", reply_markup=confirm_product_keyboard())

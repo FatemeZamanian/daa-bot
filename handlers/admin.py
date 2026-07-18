@@ -1,116 +1,34 @@
-from telegram import Update
-from telegram.constants import ChatType
-from telegram.ext import ContextTypes
+from aiogram import Router, F
+from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
 
-import config
-from keyboards.admin import admin_main_keyboard
+from config import ADMIN_IDS
+
+router = Router()
+# این روتر فقط برای ادمین‌هاست
+router.message.filter(F.from_user.id.in_(ADMIN_IDS))
 
 
-def is_admin(user_id: int) -> bool:
-    return (
-        user_id in config.ADMIN_IDS
-        or user_id == config.ACCOUNTING_ADMIN_ID
+@router.message(F.text == "➕ افزودن محصول")
+async def add_product_start(message: Message, state: FSMContext):
+    # ایمپورت داخل تابع برای جلوگیری از import چرخشی با ماژول products
+    from handlers.products import AddProduct
+
+    await state.clear()
+    await state.set_state(AddProduct.title)
+    await message.answer(
+        "عنوان محصول رو وارد کنید:\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)"
     )
 
 
-async def admin_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """
-    نمایش پنل اصلی ادمین
-    """
+@router.message(F.text == "📦 لیست محصولات")
+async def list_products(message: Message):
+    from services import product_service
 
-    if update.effective_chat.type != ChatType.PRIVATE:
-        await update.effective_message.reply_text(
-            "پنل مدیریت فقط در گفتگوی خصوصی قابل استفاده است."
-        )
+    products = await product_service.get_all_products()
+    if not products:
+        await message.answer("هنوز هیچ محصولی ثبت نشده است.")
         return
 
-    if not is_admin(update.effective_user.id):
-        await update.effective_message.reply_text(
-            "شما اجازه دسترسی به پنل مدیریت را ندارید."
-        )
-        return
-
-    await update.effective_message.reply_text(
-        text=(
-            "🛠 **پنل مدیریت فروشگاه**\n\n"
-            "یکی از گزینه‌های زیر را انتخاب کنید."
-        ),
-        parse_mode="Markdown",
-        reply_markup=admin_main_keyboard(),
-    )
-
-
-async def admin_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """
-    مدیریت دکمه‌های پنل ادمین
-    """
-
-    query = update.callback_query
-    await query.answer()
-
-    if not is_admin(update.effective_user.id):
-        await query.answer(
-            "دسترسی ندارید.",
-            show_alert=True,
-        )
-        return
-
-    action = query.data
-
-    if action == "admin:new_product":
-
-        await query.edit_message_text(
-            "🆕 ساخت محصول جدید\n\n"
-            "این بخش در مرحله بعد پیاده‌سازی می‌شود."
-        )
-
-    elif action == "admin:products":
-
-        await query.edit_message_text(
-            "📦 لیست محصولات\n\n"
-            "این بخش هنوز آماده نشده است."
-        )
-
-    elif action == "admin:orders":
-
-        await query.edit_message_text(
-            "📋 مدیریت سفارش‌ها\n\n"
-            "این بخش در مرحله بعد منتقل می‌شود."
-        )
-
-    elif action == "admin:schedules":
-
-        await query.edit_message_text(
-            "⏰ زمان‌بندی انتشار\n\n"
-            "این بخش هنوز پیاده‌سازی نشده است."
-        )
-
-    elif action == "admin:settings":
-
-        await query.edit_message_text(
-            "⚙️ تنظیمات\n\n"
-            "این بخش هنوز پیاده‌سازی نشده است."
-        )
-
-from telegram.ext import (
-    Application,
-    CallbackQueryHandler,
-    CommandHandler,
-)
-
-
-def register_admin_handlers(app: Application):
-
-    app.add_handler(
-        CommandHandler(
-            "admin",
-            admin_start,
-        )
-    )
-
-    app.add_handler(
-        CallbackQueryHandler(
-            admin_callbacks,
-            pattern="^admin:"
-        )
-    )
+    lines = [f"#{p.id} - {p.title} - {p.price:,.0f} تومان" for p in products]
+    await message.answer("📦 لیست محصولات:\n\n" + "\n".join(lines))

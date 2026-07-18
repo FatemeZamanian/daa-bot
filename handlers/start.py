@@ -1,38 +1,23 @@
-from telegram import Update
-from telegram.constants import ChatType
-from telegram.ext import ContextTypes
+from aiogram import Router
+from aiogram.filters import CommandStart
+from aiogram.types import Message
 
-import config
-from keyboards.admin import admin_main_keyboard
+from config import ADMIN_IDS
+from keyboards.admin import admin_main_menu
+from keyboards.customer import customer_main_menu
 
-
-def is_admin(user_id: int) -> bool:
-    return (
-        user_id in config.ADMIN_IDS
-        or user_id == config.ACCOUNTING_ADMIN_ID
-    )
+router = Router()
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
-    if update.effective_chat.type != ChatType.PRIVATE:
-        return
-
-    user = update.effective_user
-
-    if is_admin(user.id):
-
-        await update.message.reply_text(
-            text=(
-                "🛠 پنل مدیریت\n\n"
-                "یکی از گزینه‌های زیر را انتخاب کنید."
-            ),
-            reply_markup=admin_main_keyboard(),
+@router.message(CommandStart())
+async def cmd_start(message: Message):
+    if message.from_user.id in ADMIN_IDS:
+        await message.answer(
+            f"سلام {message.from_user.full_name} 👋\nبه پنل مدیریت فروشگاه خوش آمدید.",
+            reply_markup=admin_main_menu(),
         )
-
-        return
-
-    await update.message.reply_text(
-        f"سلام {user.first_name} 👋\n\n"
-        "به فروشگاه خوش اومدی 🌹"
-    )
+    else:
+        await message.answer(
+            f"سلام {message.from_user.full_name} 👋\nبه فروشگاه ما خوش آمدید.",
+            reply_markup=customer_main_menu(),
+        )

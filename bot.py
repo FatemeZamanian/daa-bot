@@ -1,66 +1,34 @@
+import asyncio
 import logging
 
-from telegram import Update
-from telegram.ext import (
-    ApplicationBuilder,
-)
+from aiogram import Bot, Dispatcher
+from aiogram.fsm.storage.memory import MemoryStorage
 
-import config
-import db
+from config import BOT_TOKEN
+from db import init_db
 
-from handlers.admin import register_admin_handlers
-from handlers.customer import register_customer_handlers
-from handlers.orders import register_order_handlers
-from handlers.products import register_product_handlers
-
-from services.scheduler import start_scheduler
+from handlers import start, common, admin as admin_handlers, products, customer, orders
 
 
-logging.basicConfig(
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-    level=logging.INFO,
-)
+async def main():
+    logging.basicConfig(level=logging.INFO)
 
-logger = logging.getLogger(__name__)
+    await init_db()
 
+    bot = Bot(token=BOT_TOKEN)
+    dp = Dispatcher(storage=MemoryStorage())
 
-def build_application():
+    # ترتیب ثبت روترها مهمه: هندلرهای ادمین قبل از هندلرهای عمومی کاربر بیان بهتره
+    dp.include_router(start.router)
+    dp.include_router(common.router)
+    dp.include_router(admin_handlers.router)
+    dp.include_router(products.router)
+    dp.include_router(orders.router)
+    dp.include_router(customer.router)
 
-    app = (
-        ApplicationBuilder()
-        .token(config.BOT_TOKEN)
-        .build()
-    )
-
-    register_admin_handlers(app)
-    register_customer_handlers(app)
-    register_order_handlers(app)
-    register_product_handlers(app)
-
-    start_scheduler(app)
-
-    return app
-
-
-def main():
-
-    if not config.BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN is missing.")
-
-    logger.info("Initializing database...")
-
-    db.init_db()
-
-    logger.info("Building application...")
-
-    app = build_application()
-
-    logger.info("Bot started.")
-
-    app.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-    )
+    await bot.delete_webhook(drop_pending_updates=True)
+    await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

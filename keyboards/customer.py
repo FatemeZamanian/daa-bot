@@ -1,0 +1,9 @@
+from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
+
+
+def customer_main_menu() -> ReplyKeyboardMarkup:
+    keyboard = [
+        [KeyboardButton(text="🛍 محصولات")],
+        [KeyboardButton(text="📞 پشتیبانی")],
+    ]
+    return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)

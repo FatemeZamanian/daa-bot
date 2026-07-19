@@ -8,6 +8,63 @@ from db import async_session
 from models.product import Product
 
 
+# نگاشت واحد پولی به علامت
+CURRENCY_SYMBOLS = {
+    # تومان
+    "تومان": "ت",
+    "toman": "ت",
+    "Toman": "ت",
+    "TOMAN": "ت",
+    # ریال
+    "ریال": "﷼",
+    "rial": "﷼",
+    "Rial": "﷼",
+    "RIAL": "﷼",
+    # یورو
+    "یورو": "€",
+    "euro": "€",
+    "Euro": "€",
+    "EURO": "€",
+    # دلار
+    "دلار": "$",
+    "dollar": "$",
+    "Dollar": "$",
+    "DOLLAR": "$",
+    "usd": "$",
+    "USD": "$",
+    # پوند
+    "پوند": "£",
+    "pound": "£",
+    "Pound": "£",
+    "POUND": "£",
+    "gbp": "£",
+    "GBP": "£",
+    # درهم
+    "درهم": "AED",
+    "درهم امارات": "AED",
+    "dirham": "AED",
+    "Dirham": "AED",
+    "DIRHAM": "AED",
+    "aed": "AED",
+    "AED": "AED",
+    # لیر
+    "لیر": "₺",
+    "لیره": "₺",
+    "lira": "₺",
+    "Lira": "₺",
+    "LIRA": "₺",
+    "try": "₺",
+    "TRY": "₺",
+}
+
+
+def get_currency_symbol(currency: str | None) -> str:
+    """واحد پولی رو به علامت تبدیل می‌کنه. اگه نشناخت، همون متن رو برمی‌گردونه."""
+    if not currency:
+        return ""
+    return CURRENCY_SYMBOLS.get(currency, currency)
+
+
 async def create_product(
     title: str,
     description: str | None,
@@ -91,7 +148,9 @@ def build_caption(product: Product, buyers: list[str] | None = None) -> str:
     if product.description:
         lines.append(product.description)
         lines.append("")
-    lines.append(f"💰 قیمت: {product.price:,.0f} {product.currency}")
+    
+    symbol = get_currency_symbol(product.currency)
+    lines.append(f"💰 قیمت: {product.price:,.0f} {symbol}")
 
     colors = get_colors(product)
     sizes = get_sizes(product)
@@ -118,6 +177,14 @@ async def build_caption_with_buyers(product: Product) -> str:
     buyers = []
     for i, o in enumerate(orders, start=1):
         handle = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
+        # اضافه کردن رنگ و سایز انتخابی
+        options = []
+        if o.color:
+            options.append(o.color)
+        if o.size:
+            options.append(o.size)
+        if options:
+            handle += f" — {' / '.join(options)}"
         buyers.append(f"{i}. {handle}")
     return build_caption(product, buyers)
 

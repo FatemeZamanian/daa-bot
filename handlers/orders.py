@@ -21,7 +21,6 @@ async def refresh_product_message(bot, product_id: int, keyboard=None) -> None:
 
     caption = await product_service.build_caption_with_buyers(product)
     
-    # اگه کیبورد ندادیم، کیبورد اولیه رو میذاریم
     if keyboard is None:
         colors = product_service.get_colors(product)
         sizes = product_service.get_sizes(product)
@@ -39,7 +38,6 @@ async def refresh_product_message(bot, product_id: int, keyboard=None) -> None:
             reply_markup=keyboard,
         )
     except Exception:
-        # پست‌های قدیمی‌تر ممکنه پیام متنی بوده باشن
         try:
             await bot.edit_message_text(
                 chat_id=GROUP_ID,
@@ -72,10 +70,8 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str,
     if order is None:
         return status, True
 
-    # فقط کپشن رو به‌روز می‌کنیم (لیست سفارش‌دهندگان)
     await refresh_product_message(bot, product_id)
 
-    # اگه خرید اولِ این کاربره، سعی می‌کنیم در پیوی اطلاعاتش رو بگیریم
     dm_ok = True
     if not await user_service.is_profile_completed(user.id):
         from handlers.customer import start_profile_collection
@@ -85,14 +81,12 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str,
 
 
 async def _prompt_start_bot_if_needed(bot, chat_id: int, user, dm_ok: bool) -> None:
-    """اگه نتونستیم در پیوی به کاربر پیام بدیم، یه پیام موقت در گروه می‌فرستیم."""
+    """اگه نتونستیم در پیوی به کاربر پیام بدیم."""
     if dm_ok:
         return
     bot_info = await bot.get_me()
-    # پیام رو به صورت ریپلای یا معمولی می‌فرستیم و بعد حذف می‌کنیم؟
-    # بهتره یه پیام خیلی کوتاه بفرستیم که خودش حذف بشه
-    # یا اصلاً نفرستیم - فقط callback answer بده
-    pass  # فعلاً هیچی نمی‌فرستیم چون شلوغی میشه
+    # پیام در گروه ارسال نمیشه - فقط callback answer
+    pass
 
 
 @router.callback_query(F.data.startswith("order:start:"))
@@ -122,14 +116,11 @@ async def order_start(callback: CallbackQuery):
     sizes = product_service.get_sizes(product)
 
     if colors or sizes:
-        # دکمه‌های رنگ/سایز رو مستقیماً زیر همون پست محصول نشون بده
-        # (ادیت کیبورد پست اصلی)
         keyboard = product_options_keyboard(product_id, colors, sizes)
         await refresh_product_message(bot=callback.bot, product_id=product_id, keyboard=keyboard)
         await callback.answer("👇 لطفاً رنگ/سایز مورد نظرتون رو انتخاب کنید")
         return
 
-    # محصول بدون رنگ و سایز - مستقیم ثبت می‌شه
     status, dm_ok = await _finalize_order(callback.bot, product_id, user, None, None)
     
     if status == "created":
@@ -152,18 +143,15 @@ async def order_color_selected(callback: CallbackQuery):
     color = colors[color_idx]
 
     if sizes:
-        # سایزها رو نشون بده (ادیت کیبورد پست اصلی)
         keyboard = size_after_color_keyboard(product_id, color_idx, sizes)
         await refresh_product_message(bot=callback.bot, product_id=product_id, keyboard=keyboard)
         await callback.answer(f"🎨 رنگ انتخاب‌شده: {color} — حالا سایز رو انتخاب کنید")
         return
 
-    # فقط رنگ داشتیم، سایز نداریم
     status, dm_ok = await _finalize_order(
         callback.bot, product_id, callback.from_user, color, None
     )
     
-    # برگردون کیبورد رو به حالت اولیه
     await refresh_product_message(bot=callback.bot, product_id=product_id)
 
     if status == "created":
@@ -191,7 +179,6 @@ async def order_size_selected(callback: CallbackQuery):
         callback.bot, product_id, callback.from_user, color, size
     )
     
-    # برگردون کیبورد رو به حالت اولیه
     await refresh_product_message(bot=callback.bot, product_id=product_id)
 
     if status == "created":

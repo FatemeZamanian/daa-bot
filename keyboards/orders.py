@@ -1,22 +1,8 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
-def order_start_keyboard(product_id: int) -> InlineKeyboardMarkup:
-    """دکمه اصلی «ثبت سفارش» که زیر پست محصول در گروه قرار می‌گیرد."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🛒 ثبت سفارش",
-                    callback_data=f"order:start:{product_id}",
-                )
-            ]
-        ]
-    )
-
-
 def start_bot_prompt_keyboard(bot_username: str) -> InlineKeyboardMarkup:
-    """دکمه‌ی دیپ‌لینک برای شروع ربات در پیوی، وقتی نتونستیم مستقیم پیام بدیم."""
+    """دکمه‌ی دیپ‌لینک برای شروع ربات در پیوی."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -29,45 +15,64 @@ def start_bot_prompt_keyboard(bot_username: str) -> InlineKeyboardMarkup:
     )
 
 
-def product_options_keyboard(
+def product_order_keyboard(
     product_id: int,
     colors: list[str] | None = None,
     sizes: list[str] | None = None,
 ) -> InlineKeyboardMarkup:
     """
-    کیبورد انتخاب رنگ و سایز - مستقیماً زیر پست محصول در گروه.
+    کیبورد سفارش محصول — همه combo ها توی یه دکمه.
+    فرمت callback_data: order:combo:{product_id}:{color_idx}:{size_idx}
     """
     keyboard = []
 
-    if colors:
-        for idx, color in enumerate(colors):
-            keyboard.append([
+    colors = colors or []
+    sizes = sizes or []
+
+    if colors and sizes:
+        # هر combo رنگ+سایز یه دکمه
+        for ci, color in enumerate(colors):
+            row = []
+            for si, size in enumerate(sizes):
+                row.append(
+                    InlineKeyboardButton(
+                        text=f"{color} / {size}",
+                        callback_data=f"order:combo:{product_id}:{ci}:{si}",
+                    )
+                )
+            keyboard.append(row)
+
+    elif colors:
+        # فقط رنگ
+        row = []
+        for ci, color in enumerate(colors):
+            row.append(
                 InlineKeyboardButton(
                     text=f"🎨 {color}",
-                    callback_data=f"order:color:{product_id}:{idx}",
+                    callback_data=f"order:combo:{product_id}:{ci}:-",
                 )
-            ])
+            )
+        keyboard.append(row)
 
-    if sizes and not colors:
-        for idx, size in enumerate(sizes):
-            keyboard.append([
+    elif sizes:
+        # فقط سایز
+        row = []
+        for si, size in enumerate(sizes):
+            row.append(
                 InlineKeyboardButton(
                     text=f"📏 {size}",
-                    callback_data=f"order:size:{product_id}:-:{idx}",
+                    callback_data=f"order:combo:{product_id}:-:{si}",
                 )
-            ])
+            )
+        keyboard.append(row)
 
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
-
-
-def size_after_color_keyboard(product_id: int, color_idx: int, sizes: list[str]) -> InlineKeyboardMarkup:
-    """کیبورد سایزها بعد از انتخاب رنگ."""
-    keyboard = []
-    for idx, size in enumerate(sizes):
+    else:
+        # بدون رنگ و سایز
         keyboard.append([
             InlineKeyboardButton(
-                text=f"📏 {size}",
-                callback_data=f"order:size:{product_id}:{color_idx}:{idx}",
+                text="🛒 ثبت سفارش",
+                callback_data=f"order:combo:{product_id}:-:-",
             )
         ])
+
     return InlineKeyboardMarkup(inline_keyboard=keyboard)

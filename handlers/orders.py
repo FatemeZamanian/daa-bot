@@ -3,46 +3,37 @@ from aiogram.types import CallbackQuery
 
 from config import GROUP_ID
 from services import product_service, order_service, user_service
-from keyboards.orders import (
-    order_start_keyboard,
-    product_options_keyboard,
-    size_after_color_keyboard,
-    start_bot_prompt_keyboard,
-)
+from keyboards.orders import product_order_keyboard, start_bot_prompt_keyboard
 
 router = Router()
 
 
-async def refresh_product_message(bot, product_id: int, keyboard=None) -> None:
-    """کپشن پست محصول در گروه رو با لیست به‌روزِ سفارش‌دهنده‌ها ادیت می‌کند."""
+async def refresh_product_message(bot, product_id: int) -> None:
+    """کپشن پست محصول رو با لیست به‌روزِ سفارش‌دهنده‌ها ادیت می‌کند."""
     product = await product_service.get_product(product_id)
     if product is None or not product.group_message_id:
         return
 
     caption = await product_service.build_caption_with_buyers(product)
     
-    if keyboard is None:
-        colors = product_service.get_colors(product)
-        sizes = product_service.get_sizes(product)
-        if colors or sizes:
-            keyboard = product_options_keyboard(product_id, colors, sizes)
-        else:
-            keyboard = order_start_keyboard(product_id)
+    colors = product_service.get_colors(product)
+    sizes = product_service.get_sizes(product)
+    keyboard = product_order_keyboard(product.id, colors, sizes)
 
     try:
-        await bot.edit_message_caption(
+        await bot.edit_message_text(
             chat_id=GROUP_ID,
             message_id=product.group_message_id,
-            caption=caption,
+            text=caption,
             parse_mode="HTML",
             reply_markup=keyboard,
         )
     except Exception:
         try:
-            await bot.edit_message_text(
+            await bot.edit_message_caption(
                 chat_id=GROUP_ID,
                 message_id=product.group_message_id,
-                text=caption,
+                caption=caption,
                 parse_mode="HTML",
                 reply_markup=keyboard,
             )
@@ -55,10 +46,6 @@ def _mention(user) -> str:
 
 
 async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str, bool]:
-    """
-    سفارش رو ثبت و پیام گروه رو به‌روز می‌کند.
-    خروجی: (status, dm_ok)
-    """
     order, status = await order_service.create_order(
         product_id=product_id,
         user_id=user.id,
@@ -80,18 +67,9 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str,
     return status, dm_ok
 
 
-async def _prompt_start_bot_if_needed(bot, chat_id: int, user, dm_ok: bool) -> None:
-    """اگه نتونستیم در پیوی به کاربر پیام بدیم."""
-    if dm_ok:
-        return
-    bot_info = await bot.get_me()
-    # پیام در گروه ارسال نمیشه - فقط callback answer
-    pass
-
-
-@router.callback_query(F.data.startswith("order:start:"))
-async def order_start(callback: CallbackQuery):
-    _, _, product_id = callback.data.split(":")
+@router.callback_query(F.data.startswith("order:combo:"))
+async def order_combo_selected(callback: CallbackQuery):
+    _, _, product_id, color_idx, size_idx = callback.data.split(":")
     product_id = int(product_id)
 
     product = await product_service.get_product(product_id)
@@ -106,8 +84,7 @@ async def order_start(callback: CallbackQuery):
     user = callback.from_user
     if not user.username:
         await callback.answer(
-            "برای ثبت سفارش باید یک یوزرنیم (Username) برای اکانت تلگرام‌تون تنظیم کنید "
-            "(تنظیمات ⟵ ویرایش پروفایل ⟵ Username) و بعد دوباره روی دکمه بزنید.",
+            "برای ثبت سفارش باید یک یوزرنیم (Username) برای اکانت تلگرام‌تون تنظیم کنید.",
             show_alert=True,
         )
         return
@@ -115,81 +92,24 @@ async def order_start(callback: CallbackQuery):
     colors = product_service.get_colors(product)
     sizes = product_service.get_sizes(product)
 
-    if colors or sizes:
-        keyboard = product_options_keyboard(product_id, colors, sizes)
-        await refresh_product_message(bot=callback.bot, product_id=product_id, keyboard=keyboard)
-        await callback.answer("👇 لطفاً رنگ/سایز مورد نظرتون رو انتخاب کنید")
-        return
-
-    status, dm_ok = await _finalize_order(callback.bot, product_id, user, None, None)
-    
-    if status == "created":
-        await callback.answer("✅ سفارش شما ثبت شد!", show_alert=True)
-    elif status == "sold_out":
-        await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
-    else:
-        await callback.answer("⚠️ شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True)
-
-
-@router.callback_query(F.data.startswith("order:color:"))
-async def order_color_selected(callback: CallbackQuery):
-    _, _, product_id, color_idx = callback.data.split(":")
-    product_id = int(product_id)
-    color_idx = int(color_idx)
-
-    product = await product_service.get_product(product_id)
-    colors = product_service.get_colors(product)
-    sizes = product_service.get_sizes(product)
-    color = colors[color_idx]
-
-    if sizes:
-        keyboard = size_after_color_keyboard(product_id, color_idx, sizes)
-        await refresh_product_message(bot=callback.bot, product_id=product_id, keyboard=keyboard)
-        await callback.answer(f"🎨 رنگ انتخاب‌شده: {color} — حالا سایز رو انتخاب کنید")
-        return
-
-    status, dm_ok = await _finalize_order(
-        callback.bot, product_id, callback.from_user, color, None
-    )
-    
-    await refresh_product_message(bot=callback.bot, product_id=product_id)
-
-    if status == "created":
-        await callback.answer(f"✅ سفارش شما با رنگ {color} ثبت شد!", show_alert=True)
-    elif status == "sold_out":
-        await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
-    else:
-        await callback.answer("⚠️ شما قبلا این محصول رو سفارش داده‌اید.", show_alert=True)
-
-
-@router.callback_query(F.data.startswith("order:size:"))
-async def order_size_selected(callback: CallbackQuery):
-    _, _, product_id, color_idx, size_idx = callback.data.split(":")
-    product_id = int(product_id)
-    size_idx = int(size_idx)
-
-    product = await product_service.get_product(product_id)
-    colors = product_service.get_colors(product)
-    sizes = product_service.get_sizes(product)
-
     color = colors[int(color_idx)] if color_idx != "-" else None
-    size = sizes[size_idx]
+    size = sizes[int(size_idx)] if size_idx != "-" else None
 
     status, dm_ok = await _finalize_order(
-        callback.bot, product_id, callback.from_user, color, size
+        callback.bot, product_id, user, color, size
     )
-    
-    await refresh_product_message(bot=callback.bot, product_id=product_id)
 
     if status == "created":
-        msg = f"✅ سفارش شما"
+        msg = "✅ سفارش شما ثبت شد"
+        parts = []
         if color:
-            msg += f" (رنگ: {color}"
+            parts.append(f"رنگ: {color}")
         if size:
-            msg += f"{'، ' if color else ' ('}سایز: {size})" if color else f"سایز: {size})"
-        else:
-            msg += ")"
-        await callback.answer(msg + " ثبت شد!", show_alert=True)
+            parts.append(f"سایز: {size}")
+        if parts:
+            msg += f" ({'، '.join(parts)})"
+        msg += "!"
+        await callback.answer(msg, show_alert=True)
     elif status == "sold_out":
         await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
     else:

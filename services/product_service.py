@@ -181,35 +181,26 @@ async def build_caption_with_buyers(product: Product) -> str:
 
 
 async def post_to_group(bot: Bot, product: Product):
-    """
-    محصول را پست می‌کند:
-    1. اگه عکس داره: اول آلبوم عکسا (بدون کپشن) 
-    2. بعد پست متنی با کپشن + دکمه سفارش
-    """
     from config import GROUP_ID
-    from keyboards.orders import product_options_keyboard, order_start_keyboard
+    from keyboards.orders import product_order_keyboard
 
     images = get_images(product)
     caption = build_caption(product)
     
     colors = get_colors(product)
     sizes = get_sizes(product)
-    if colors or sizes:
-        keyboard = product_options_keyboard(product.id, colors, sizes)
-    else:
-        keyboard = order_start_keyboard(product.id)
+    keyboard = product_order_keyboard(product.id, colors, sizes)
 
     if images:
-        # مرحله ۱: ارسال آلبوم عکسا (بدون کپشن)
+        # آلبوم عکسا (بدون کپشن)
         if len(images) == 1:
-            # فقط یه عکس — مستقیم بفرست
             await bot.send_photo(GROUP_ID, images[0])
         else:
-            # چند عکس — آلبوم
+            from aiogram.types import InputMediaPhoto
             media = [InputMediaPhoto(media=img) for img in images]
             await bot.send_media_group(GROUP_ID, media=media)
         
-        # مرحله ۲: پست متنی با کپشن و دکمه
+        # پست متنی با کپشن و دکمه
         sent = await bot.send_message(
             GROUP_ID, 
             caption, 
@@ -217,7 +208,6 @@ async def post_to_group(bot: Bot, product: Product):
             reply_markup=keyboard
         )
     else:
-        # بدون عکس — فقط پست متنی
         sent = await bot.send_message(
             GROUP_ID, 
             caption, 
@@ -230,6 +220,25 @@ async def post_to_group(bot: Bot, product: Product):
 
 
 async def restore_order_buttons(bot: Bot) -> None:
+    from config import GROUP_ID
+    from keyboards.orders import product_order_keyboard
+
+    for product in await get_posted_products():
+        if not product.group_message_id:
+            continue
+        
+        colors = get_colors(product)
+        sizes = get_sizes(product)
+        keyboard = product_order_keyboard(product.id, colors, sizes)
+            
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=GROUP_ID,
+                message_id=product.group_message_id,
+                reply_markup=keyboard,
+            )
+        except Exception:
+            continue
     """دکمه‌ی سفارش همه‌ی پست‌های قدیمیِ ثبت‌شده را دوباره روی پیام محصول اعمال می‌کند."""
     from config import GROUP_ID
     from keyboards.orders import product_options_keyboard, order_start_keyboard

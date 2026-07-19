@@ -49,7 +49,6 @@ async def get_all_products() -> list[Product]:
 
 
 async def get_posted_products() -> list[Product]:
-    """محصولاتی که همین الان توی گروه پست شده‌ن و قابل سفارش هستن (برای نمایش در پیوی به کاربر جدید)."""
     async with async_session() as session:
         result = await session.execute(
             select(Product).where(Product.posted.is_(True)).order_by(Product.id.desc())
@@ -126,14 +125,19 @@ async def build_caption_with_buyers(product: Product) -> str:
 async def post_to_group(bot: Bot, product: Product):
     """محصول را طوری پست می‌کند که دکمه سفارش به خودِ تصویر/متن محصول متصل باشد."""
     from config import GROUP_ID
-    from keyboards.orders import order_start_keyboard
+    from keyboards.orders import product_options_keyboard, order_start_keyboard
 
     images = get_images(product)
     caption = build_caption(product)
-    keyboard = order_start_keyboard(product.id)
+    
+    colors = get_colors(product)
+    sizes = get_sizes(product)
+    if colors or sizes:
+        keyboard = product_options_keyboard(product.id, colors, sizes)
+    else:
+        keyboard = order_start_keyboard(product.id)
 
     if images:
-        # دکمه را به اولین تصویر وصل می‌کنیم؛ بنابراین اعضای جدید هم همراه خودِ محصول می‌بینندش.
         sent = await bot.send_photo(
             GROUP_ID, images[0], caption=caption, parse_mode="HTML", reply_markup=keyboard
         )
@@ -149,17 +153,24 @@ async def post_to_group(bot: Bot, product: Product):
 async def restore_order_buttons(bot: Bot) -> None:
     """دکمه‌ی سفارش همه‌ی پست‌های قدیمیِ ثبت‌شده را دوباره روی پیام محصول اعمال می‌کند."""
     from config import GROUP_ID
-    from keyboards.orders import order_start_keyboard
+    from keyboards.orders import product_options_keyboard, order_start_keyboard
 
     for product in await get_posted_products():
         if not product.group_message_id:
             continue
+        
+        colors = get_colors(product)
+        sizes = get_sizes(product)
+        if colors or sizes:
+            keyboard = product_options_keyboard(product.id, colors, sizes)
+        else:
+            keyboard = order_start_keyboard(product.id)
+            
         try:
             await bot.edit_message_reply_markup(
                 chat_id=GROUP_ID,
                 message_id=product.group_message_id,
-                reply_markup=order_start_keyboard(product.id),
+                reply_markup=keyboard,
             )
         except Exception:
-            # اگر پست حذف شده باشد یا ربات اجازه‌ی ویرایش نداشته باشد، بقیه‌ی محصولات ادامه دارند.
             continue

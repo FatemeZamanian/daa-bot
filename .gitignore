@@ -21,3 +21,5 @@ env/
 # Editors
 .vscode/
 .idea/
+# Kimi project memory
+.kimi-memory/

@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 
 from aiogram import Bot
+from aiogram.types import InputMediaPhoto
 from sqlalchemy import select
 
 from db import async_session
@@ -10,36 +11,30 @@ from models.product import Product
 
 # نگاشت واحد پولی به علامت
 CURRENCY_SYMBOLS = {
-    # تومان
     "تومان": "ت",
     "toman": "ت",
     "Toman": "ت",
     "TOMAN": "ت",
-    # ریال
     "ریال": "﷼",
     "rial": "﷼",
     "Rial": "﷼",
     "RIAL": "﷼",
-    # یورو
     "یورو": "€",
     "euro": "€",
     "Euro": "€",
     "EURO": "€",
-    # دلار
     "دلار": "$",
     "dollar": "$",
     "Dollar": "$",
     "DOLLAR": "$",
     "usd": "$",
     "USD": "$",
-    # پوند
     "پوند": "£",
     "pound": "£",
     "Pound": "£",
     "POUND": "£",
     "gbp": "£",
     "GBP": "£",
-    # درهم
     "درهم": "AED",
     "درهم امارات": "AED",
     "dirham": "AED",
@@ -47,7 +42,6 @@ CURRENCY_SYMBOLS = {
     "DIRHAM": "AED",
     "aed": "AED",
     "AED": "AED",
-    # لیر
     "لیر": "₺",
     "لیره": "₺",
     "lira": "₺",
@@ -59,7 +53,6 @@ CURRENCY_SYMBOLS = {
 
 
 def get_currency_symbol(currency: str | None) -> str:
-    """واحد پولی رو به علامت تبدیل می‌کنه. اگه نشناخت، همون متن رو برمی‌گردونه."""
     if not currency:
         return ""
     return CURRENCY_SYMBOLS.get(currency, currency)
@@ -170,14 +163,12 @@ def build_caption(product: Product, buyers: list[str] | None = None) -> str:
 
 
 async def build_caption_with_buyers(product: Product) -> str:
-    """کپشن محصول رو همراه با لیست به‌روزِ سفارش‌دهندگان فعال می‌سازه."""
     from services import order_service
 
     orders = await order_service.get_active_orders_for_product(product.id)
     buyers = []
     for i, o in enumerate(orders, start=1):
         handle = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
-        # اضافه کردن رنگ و سایز انتخابی
         options = []
         if o.color:
             options.append(o.color)
@@ -190,7 +181,11 @@ async def build_caption_with_buyers(product: Product) -> str:
 
 
 async def post_to_group(bot: Bot, product: Product):
-    """محصول را طوری پست می‌کند که دکمه سفارش به خودِ تصویر/متن محصول متصل باشد."""
+    """
+    محصول را پست می‌کند:
+    1. اگه عکس داره: اول آلبوم عکسا (بدون کپشن) 
+    2. بعد پست متنی با کپشن + دکمه سفارش
+    """
     from config import GROUP_ID
     from keyboards.orders import product_options_keyboard, order_start_keyboard
 
@@ -205,13 +200,30 @@ async def post_to_group(bot: Bot, product: Product):
         keyboard = order_start_keyboard(product.id)
 
     if images:
-        sent = await bot.send_photo(
-            GROUP_ID, images[0], caption=caption, parse_mode="HTML", reply_markup=keyboard
+        # مرحله ۱: ارسال آلبوم عکسا (بدون کپشن)
+        if len(images) == 1:
+            # فقط یه عکس — مستقیم بفرست
+            await bot.send_photo(GROUP_ID, images[0])
+        else:
+            # چند عکس — آلبوم
+            media = [InputMediaPhoto(media=img) for img in images]
+            await bot.send_media_group(GROUP_ID, media=media)
+        
+        # مرحله ۲: پست متنی با کپشن و دکمه
+        sent = await bot.send_message(
+            GROUP_ID, 
+            caption, 
+            parse_mode="HTML", 
+            reply_markup=keyboard
         )
-        for image in images[1:]:
-            await bot.send_photo(GROUP_ID, image)
     else:
-        sent = await bot.send_message(GROUP_ID, caption, parse_mode="HTML", reply_markup=keyboard)
+        # بدون عکس — فقط پست متنی
+        sent = await bot.send_message(
+            GROUP_ID, 
+            caption, 
+            parse_mode="HTML", 
+            reply_markup=keyboard
+        )
 
     await mark_posted(product.id, sent.message_id)
     return sent

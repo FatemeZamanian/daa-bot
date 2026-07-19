@@ -179,7 +179,6 @@ async def build_caption_with_buyers(product: Product) -> str:
         buyers.append(f"{i}. {handle}")
     return build_caption(product, buyers)
 
-
 async def post_to_group(bot: Bot, product: Product):
     from config import GROUP_ID
     from keyboards.orders import product_order_keyboard
@@ -192,7 +191,6 @@ async def post_to_group(bot: Bot, product: Product):
     keyboard = product_order_keyboard(product.id, colors, sizes)
 
     if images:
-        # آلبوم عکسا (بدون کپشن)
         if len(images) == 1:
             await bot.send_photo(GROUP_ID, images[0])
         else:
@@ -200,7 +198,6 @@ async def post_to_group(bot: Bot, product: Product):
             media = [InputMediaPhoto(media=img) for img in images]
             await bot.send_media_group(GROUP_ID, media=media)
         
-        # پست متنی با کپشن و دکمه
         sent = await bot.send_message(
             GROUP_ID, 
             caption, 
@@ -220,6 +217,44 @@ async def post_to_group(bot: Bot, product: Product):
 
 
 async def restore_order_buttons(bot: Bot) -> None:
+    from config import GROUP_ID
+    from keyboards.orders import product_order_keyboard
+
+    for product in await get_posted_products():
+        if not product.group_message_id:
+            continue
+        
+        colors = get_colors(product)
+        sizes = get_sizes(product)
+        keyboard = product_order_keyboard(product.id, colors, sizes)
+            
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=GROUP_ID,
+                message_id=product.group_message_id,
+                reply_markup=keyboard,
+            )
+        except Exception:
+            continue
+    from config import GROUP_ID
+    from keyboards.orders import product_order_keyboard
+
+    for product in await get_posted_products():
+        if not product.group_message_id:
+            continue
+        
+        colors = get_colors(product)
+        sizes = get_sizes(product)
+        keyboard = product_order_keyboard(product.id, colors, sizes)
+            
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=GROUP_ID,
+                message_id=product.group_message_id,
+                reply_markup=keyboard,
+            )
+        except Exception:
+            continue
     from config import GROUP_ID
     from keyboards.orders import product_order_keyboard
 

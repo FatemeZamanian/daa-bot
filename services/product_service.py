@@ -89,6 +89,56 @@ async def create_product(
         return product
 
 
+async def update_product(product_id: int, **fields) -> Product | None:
+    """به‌روزرسانی فیلدهای مجاز محصول. لیست‌ها (colors/sizes/images) به‌صورت JSON ذخیره می‌شن."""
+    if not fields:
+        return await get_product(product_id)
+
+    async with async_session() as session:
+        product = await session.get(Product, product_id)
+        if product is None:
+            return None
+
+        for key in ("colors", "sizes", "images"):
+            if key in fields:
+                value = fields.pop(key)
+                setattr(product, key, json.dumps(value) if value else None)
+
+        for key, value in fields.items():
+            if hasattr(product, key):
+                setattr(product, key, value)
+
+        await session.commit()
+        await session.refresh(product)
+        return product
+
+
+def format_product_admin(product: Product) -> str:
+    """خلاصه مشخصات محصول برای پنل ادمین."""
+    lines = [
+        f"📦 محصول #{product.id}",
+        f"🛍 {product.title}",
+    ]
+    if product.description:
+        lines.append(f"📄 {product.description}")
+    lines.append(f"💰 قیمت: {product.price:,.0f} {product.currency}")
+    if product.max_orders:
+        lines.append(f"👥 ظرفیت: {product.max_orders} نفر")
+    colors = get_colors(product)
+    sizes = get_sizes(product)
+    lines.append(f"🎨 رنگ‌ها: {', '.join(colors) if colors else '—'}")
+    lines.append(f"📏 سایزها: {', '.join(sizes) if sizes else '—'}")
+    if product.scheduled_at:
+        lines.append(f"📌 زمان پست: {product.scheduled_at.strftime('%Y-%m-%d %H:%M')}")
+    if product.expires_at:
+        lines.append(f"⏰ مهلت سفارش: {product.expires_at.strftime('%Y-%m-%d %H:%M')}")
+    status = "پست‌شده در گروه" if product.posted else "در صف ارسال"
+    if product.posted and is_expired(product):
+        status += " — منقضی"
+    lines.append(f"وضعیت: {status}")
+    return "\n".join(lines)
+
+
 async def get_product(product_id: int) -> Product | None:
     async with async_session() as session:
         return await session.get(Product, product_id)

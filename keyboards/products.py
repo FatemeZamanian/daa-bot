@@ -37,3 +37,65 @@ def confirm_product_keyboard() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="❌ لغو", callback_data="product_cancel")],
         ]
     )
+
+
+def edit_products_keyboard(products) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=f"#{p.id} {p.title}",
+                    callback_data=f"edit_product:{p.id}",
+                )
+            ]
+            for p in products
+        ]
+    )
+
+
+def edit_fields_keyboard(product_id: int, *, posted: bool) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(text="📝 عنوان", callback_data=f"edit_field:{product_id}:title"),
+            InlineKeyboardButton(text="📄 توضیحات", callback_data=f"edit_field:{product_id}:description"),
+        ],
+        [
+            InlineKeyboardButton(text="💰 قیمت", callback_data=f"edit_field:{product_id}:price"),
+            InlineKeyboardButton(text="💱 واحد ارز", callback_data=f"edit_field:{product_id}:currency"),
+        ],
+        [
+            InlineKeyboardButton(text="👥 ظرفیت", callback_data=f"edit_field:{product_id}:max_orders"),
+        ],
+        [
+            InlineKeyboardButton(text="🎨 رنگ‌ها", callback_data=f"edit_field:{product_id}:colors"),
+            InlineKeyboardButton(text="📏 سایزها", callback_data=f"edit_field:{product_id}:sizes"),
+        ],
+        [
+            InlineKeyboardButton(text="⏰ مهلت سفارش", callback_data=f"edit_field:{product_id}:expires_at"),
+        ],
+    ]
+    if not posted:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="📌 زمان پست",
+                    callback_data=f"edit_field:{product_id}:scheduled_at",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(text="✅ تمام", callback_data="edit_done")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def edit_currency_keyboard(product_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=currency,
+                    callback_data=f"edit_currency:{product_id}:{currency}",
+                )
+            ]
+            for currency in CURRENCIES
+        ]
+    )

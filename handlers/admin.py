@@ -22,6 +22,25 @@ async def add_product_start(message: Message, state: FSMContext):
     )
 
 
+@router.message(F.text == "✏️ ویرایش محصول")
+async def edit_product_start(message: Message, state: FSMContext):
+    from handlers.products import EditProduct
+    from keyboards.products import edit_products_keyboard
+    from services import product_service
+
+    products = await product_service.get_all_products()
+    if not products:
+        await message.answer("هنوز هیچ محصولی ثبت نشده است.")
+        return
+
+    await state.clear()
+    await state.set_state(EditProduct.select)
+    await message.answer(
+        "محصولی که می‌خوای ویرایش کنی رو انتخاب کن:\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)",
+        reply_markup=edit_products_keyboard(products),
+    )
+
+
 @router.message(F.text == "📦 لیست محصولات")
 async def list_products(message: Message):
     from services import product_service

@@ -12,6 +12,8 @@ from keyboards.products import (
     yes_no_keyboard,
     confirm_product_keyboard,
     currency_select_keyboard,
+    edit_fields_keyboard,
+    edit_currency_keyboard,
 )
 from services import product_service, scheduler
 
@@ -310,3 +312,315 @@ async def get_expire_time(message: Message, state: FSMContext):
         f"⏰ مهلت سفارش تا: {expires_at.strftime('%Y-%m-%d %H:%M')}",
         reply_markup=admin_main_menu(),
     )
+
+
+# ==================== ویرایش محصول ====================
+
+class EditProduct(StatesGroup):
+    select = State()
+    menu = State()
+    title = State()
+    description = State()
+    currency = State()
+    price = State()
+    max_orders = State()
+    colors = State()
+    sizes = State()
+    expires_at = State()
+    scheduled_at = State()
+
+
+_TIME_HINT = (
+    "یکی از این فرمت‌ها رو بفرستید:\n"
+    "• «امروز 18:30»\n"
+    "• «فردا 09:00»\n"
+    "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)"
+)
+
+
+async def _show_edit_menu(message: Message, state: FSMContext, product_id: int) -> None:
+    product = await product_service.get_product(product_id)
+    if product is None:
+        await state.clear()
+        await message.answer("محصول پیدا نشد.", reply_markup=admin_main_menu())
+        return
+
+    await state.set_state(EditProduct.menu)
+    await state.update_data(product_id=product_id)
+    await message.answer(
+        product_service.format_product_admin(product)
+        + "\n\nکدوم بخش رو می‌خوای ویرایش کنی؟",
+        reply_markup=edit_fields_keyboard(product.id, posted=product.posted),
+    )
+
+
+async def _after_product_update(bot, product) -> None:
+    """بعد از ویرایش: زمان‌بندی‌ها و پیام گروه را همگام می‌کند."""
+    if product.expires_at:
+        expires_at = product.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=scheduler.IRAN_TZ)
+        if expires_at > scheduler.now_local():
+            scheduler.schedule_product_expire(bot, product.id, expires_at)
+
+    if not product.posted and product.scheduled_at:
+        scheduled_at = product.scheduled_at
+        if scheduled_at.tzinfo is None:
+            scheduled_at = scheduled_at.replace(tzinfo=scheduler.IRAN_TZ)
+        scheduler.schedule_product_post(bot, product.id, scheduled_at)
+
+    if product.posted:
+        from handlers.orders import refresh_product_message
+
+        await refresh_product_message(bot, product.id)
+
+
+@router.callback_query(EditProduct.select, F.data.startswith("edit_product:"))
+async def edit_product_pick(callback: CallbackQuery, state: FSMContext):
+    product_id = int(callback.data.split(":")[1])
+    product = await product_service.get_product(product_id)
+    if product is None:
+        await callback.answer("محصول پیدا نشد.", show_alert=True)
+        return
+
+    await callback.answer()
+    await _show_edit_menu(callback.message, state, product_id)
+
+
+@router.callback_query(EditProduct.menu, F.data == "edit_done")
+async def edit_product_done(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.answer("ویرایش تمام شد ✅", reply_markup=admin_main_menu())
+    await callback.answer()
+
+
+@router.callback_query(EditProduct.menu, F.data.startswith("edit_field:"))
+async def edit_field_pick(callback: CallbackQuery, state: FSMContext):
+    _, product_id_str, field = callback.data.split(":", 2)
+    product_id = int(product_id_str)
+    product = await product_service.get_product(product_id)
+    if product is None:
+        await callback.answer("محصول پیدا نشد.", show_alert=True)
+        return
+
+    await state.update_data(product_id=product_id)
+
+    prompts = {
+        "title": ("عنوان جدید رو وارد کنید:", EditProduct.title),
+        "description": ("توضیحات جدید رو وارد کنید (برای حذف بنویسید -):", EditProduct.description),
+        "price": (f"قیمت جدید رو به «{product.currency}» فقط با عدد وارد کنید:", EditProduct.price),
+        "max_orders": ("ظرفیت جدید سفارش (عدد صحیح بزرگ‌تر از صفر):", EditProduct.max_orders),
+        "colors": (
+            "رنگ‌ها رو با خط تیره (-) جدا کنید. مثال: قرمز-آبی\nبرای حذف رنگ‌بندی بنویسید -",
+            EditProduct.colors,
+        ),
+        "sizes": (
+            "سایزها رو با خط تیره (-) جدا کنید. مثال: S-M-L\nبرای حذف سایزبندی بنویسید -",
+            EditProduct.sizes,
+        ),
+        "expires_at": (
+            "مهلت جدید ثبت سفارش تا کی باشه؟\n" + _TIME_HINT,
+            EditProduct.expires_at,
+        ),
+        "scheduled_at": (
+            "زمان جدید پست در گروه؟\n" + _TIME_HINT,
+            EditProduct.scheduled_at,
+        ),
+    }
+
+    if field == "currency":
+        await state.set_state(EditProduct.currency)
+        await callback.message.answer(
+            "واحد ارزی جدید رو انتخاب کنید:",
+            reply_markup=edit_currency_keyboard(product_id),
+        )
+        await callback.answer()
+        return
+
+    if field == "scheduled_at" and product.posted:
+        await callback.answer("این محصول قبلاً پست شده؛ زمان پست قابل تغییر نیست.", show_alert=True)
+        return
+
+    if field not in prompts:
+        await callback.answer("فیلد نامعتبر.", show_alert=True)
+        return
+
+    text, new_state = prompts[field]
+    await state.set_state(new_state)
+    await callback.message.answer(text)
+    await callback.answer()
+
+
+@router.message(EditProduct.title)
+async def edit_title(message: Message, state: FSMContext):
+    data = await state.get_data()
+    product = await product_service.update_product(data["product_id"], title=message.text.strip())
+    await _after_product_update(message.bot, product)
+    await message.answer("✅ عنوان به‌روز شد.")
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.message(EditProduct.description)
+async def edit_description(message: Message, state: FSMContext):
+    data = await state.get_data()
+    description = None if message.text.strip() == "-" else message.text
+    product = await product_service.update_product(data["product_id"], description=description)
+    await _after_product_update(message.bot, product)
+    await message.answer("✅ توضیحات به‌روز شد.")
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.callback_query(EditProduct.currency, F.data.startswith("edit_currency:"))
+async def edit_currency(callback: CallbackQuery, state: FSMContext):
+    _, product_id_str, currency = callback.data.split(":", 2)
+    product_id = int(product_id_str)
+    product = await product_service.update_product(product_id, currency=currency)
+    await _after_product_update(callback.bot, product)
+    await callback.message.answer(f"✅ واحد ارز به «{currency}» تغییر کرد.")
+    await callback.answer()
+    await _show_edit_menu(callback.message, state, product_id)
+
+
+@router.message(EditProduct.price)
+async def edit_price(message: Message, state: FSMContext):
+    try:
+        price = float(message.text.replace(",", "").strip())
+    except ValueError:
+        await message.answer("لطفا فقط عدد وارد کنید. مثال: 250")
+        return
+
+    data = await state.get_data()
+    product = await product_service.update_product(data["product_id"], price=price)
+    await _after_product_update(message.bot, product)
+    await message.answer("✅ قیمت به‌روز شد.")
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.message(EditProduct.max_orders)
+async def edit_max_orders(message: Message, state: FSMContext):
+    try:
+        max_orders = int(message.text.strip())
+        if max_orders < 1:
+            raise ValueError
+    except ValueError:
+        await message.answer("لطفاً یک عدد صحیحِ بزرگ‌تر از صفر وارد کنید. مثال: 10")
+        return
+
+    data = await state.get_data()
+    product = await product_service.update_product(data["product_id"], max_orders=max_orders)
+    await _after_product_update(message.bot, product)
+    await message.answer("✅ ظرفیت به‌روز شد.")
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.message(EditProduct.colors)
+async def edit_colors(message: Message, state: FSMContext):
+    data = await state.get_data()
+    text = message.text.strip()
+    colors = None if text == "-" else [c.strip() for c in re.split(r"[-–—]", text) if c.strip()]
+    if text != "-" and not colors:
+        await message.answer("حداقل یک رنگ وارد کنید یا برای حذف بنویسید -")
+        return
+    product = await product_service.update_product(data["product_id"], colors=colors)
+    await _after_product_update(message.bot, product)
+    await message.answer("✅ رنگ‌بندی به‌روز شد.")
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.message(EditProduct.sizes)
+async def edit_sizes(message: Message, state: FSMContext):
+    data = await state.get_data()
+    text = message.text.strip()
+    sizes = None if text == "-" else [s.strip() for s in re.split(r"[-–—]", text) if s.strip()]
+    if text != "-" and not sizes:
+        await message.answer("حداقل یک سایز وارد کنید یا برای حذف بنویسید -")
+        return
+    product = await product_service.update_product(data["product_id"], sizes=sizes)
+    await _after_product_update(message.bot, product)
+    await message.answer("✅ سایزبندی به‌روز شد.")
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.message(EditProduct.expires_at)
+async def edit_expires_at(message: Message, state: FSMContext):
+    expires_at = scheduler.parse_scheduled_time(message.text)
+    if expires_at is None:
+        await message.answer("فرمت زمان قابل تشخیص نبود 🤔\n" + _TIME_HINT)
+        return
+
+    if expires_at < scheduler.now_local():
+        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+        return
+
+    data = await state.get_data()
+    product = await product_service.get_product(data["product_id"])
+    if product is None:
+        await state.clear()
+        await message.answer("محصول پیدا نشد.", reply_markup=admin_main_menu())
+        return
+
+    if product.scheduled_at:
+        scheduled_at = product.scheduled_at
+        if scheduled_at.tzinfo is None:
+            scheduled_at = scheduled_at.replace(tzinfo=scheduler.IRAN_TZ)
+        if expires_at <= scheduled_at:
+            await message.answer(
+                "مهلت سفارش باید بعد از زمان پست در گروه باشه. "
+                f"زمان پست: {scheduled_at.strftime('%Y-%m-%d %H:%M')}"
+            )
+            return
+
+    product = await product_service.update_product(
+        data["product_id"],
+        expires_at=expires_at.replace(tzinfo=None),
+    )
+    await _after_product_update(message.bot, product)
+    await message.answer(
+        f"✅ مهلت سفارش تا {expires_at.strftime('%Y-%m-%d %H:%M')} به‌روز شد."
+        + (" دکمه‌های سفارش هم دوباره فعال شدن." if product.posted else "")
+    )
+    await _show_edit_menu(message, state, data["product_id"])
+
+
+@router.message(EditProduct.scheduled_at)
+async def edit_scheduled_at(message: Message, state: FSMContext):
+    scheduled_at = scheduler.parse_scheduled_time(message.text)
+    if scheduled_at is None:
+        await message.answer("فرمت زمان قابل تشخیص نبود 🤔\n" + _TIME_HINT)
+        return
+
+    if scheduled_at < scheduler.now_local():
+        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+        return
+
+    data = await state.get_data()
+    product = await product_service.get_product(data["product_id"])
+    if product is None:
+        await state.clear()
+        await message.answer("محصول پیدا نشد.", reply_markup=admin_main_menu())
+        return
+
+    if product.posted:
+        await message.answer("این محصول قبلاً پست شده؛ زمان پست قابل تغییر نیست.")
+        await _show_edit_menu(message, state, data["product_id"])
+        return
+
+    if product.expires_at:
+        expires_at = product.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=scheduler.IRAN_TZ)
+        if scheduled_at >= expires_at:
+            await message.answer(
+                "زمان پست باید قبل از مهلت سفارش باشه. "
+                f"مهلت فعلی: {expires_at.strftime('%Y-%m-%d %H:%M')}"
+            )
+            return
+
+    product = await product_service.update_product(
+        data["product_id"],
+        scheduled_at=scheduled_at.replace(tzinfo=None),
+    )
+    await _after_product_update(message.bot, product)
+    await message.answer(f"✅ زمان پست به {scheduled_at.strftime('%Y-%m-%d %H:%M')} تغییر کرد.")
+    await _show_edit_menu(message, state, data["product_id"])
+

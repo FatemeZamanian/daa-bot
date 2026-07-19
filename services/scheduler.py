@@ -14,6 +14,8 @@ IRAN_TZ = ZoneInfo("Asia/Tehran")
 
 # تسک‌های async در حال شمارش‌معکوس برای پست کردن هر محصول، به تفکیک product_id
 _scheduled_tasks: dict[int, asyncio.Task] = {}
+# تسک‌های به‌روزرسانی پیام بعد از انقضای مهلت سفارش
+_expire_tasks: dict[int, asyncio.Task] = {}
 
 
 def now_local() -> datetime:
@@ -63,6 +65,11 @@ async def _wait_and_post(bot: Bot, product_id: int, scheduled_at: datetime) -> N
         if product is None or product.posted:
             return
         await product_service.post_to_group(bot, product)
+        if product.expires_at:
+            expires_at = product.expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=IRAN_TZ)
+            schedule_product_expire(bot, product_id, expires_at)
         logger.info("محصول #%s با موفقیت در گروه پست شد", product_id)
     except Exception:
         logger.exception("پست کردن محصول #%s شکست خورد", product_id)
@@ -83,6 +90,29 @@ def cancel_scheduled_post(product_id: int) -> None:
         task.cancel()
 
 
+async def _wait_and_expire(bot: Bot, product_id: int, expires_at: datetime) -> None:
+    delay = (expires_at - now_local()).total_seconds()
+    if delay > 0:
+        await asyncio.sleep(delay)
+
+    try:
+        from handlers.orders import refresh_product_message
+
+        await refresh_product_message(bot, product_id)
+        logger.info("مهلت سفارش محصول #%s تمام شد و پیام گروه به‌روز شد", product_id)
+    except Exception:
+        logger.exception("به‌روزرسانی پیام انقضای محصول #%s شکست خورد", product_id)
+    finally:
+        _expire_tasks.pop(product_id, None)
+
+
+def schedule_product_expire(bot: Bot, product_id: int, expires_at: datetime) -> None:
+    existing = _expire_tasks.get(product_id)
+    if existing and not existing.done():
+        existing.cancel()
+    _expire_tasks[product_id] = asyncio.create_task(_wait_and_expire(bot, product_id, expires_at))
+
+
 async def requeue_pending(bot: Bot) -> None:
     """موقع بالا اومدن ربات صدا زده میشه تا آیتم‌های زمان‌بندی‌شده‌ی پست‌نشده دوباره در صف قرار بگیرن."""
     products = await product_service.get_unposted_scheduled_products()
@@ -92,3 +122,18 @@ async def requeue_pending(bot: Bot) -> None:
             scheduled_at = scheduled_at.replace(tzinfo=IRAN_TZ)
         schedule_product_post(bot, product.id, scheduled_at)
         logger.info("محصول #%s دوباره زمان‌بندی شد برای %s", product.id, scheduled_at)
+
+    # همه‌ی محصولاتی که مهلت آینده دارن رو برای حذف دکمه زمان‌بندی کن
+    for product in await product_service.get_all_products():
+        if not product.expires_at:
+            continue
+        expires_at = product.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=IRAN_TZ)
+        if expires_at > now_local():
+            schedule_product_expire(bot, product.id, expires_at)
+            logger.info("انقضای محصول #%s دوباره زمان‌بندی شد برای %s", product.id, expires_at)
+        elif product.posted:
+            from handlers.orders import refresh_product_message
+
+            await refresh_product_message(bot, product.id)

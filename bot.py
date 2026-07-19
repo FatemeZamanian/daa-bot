@@ -8,7 +8,7 @@ from config import BOT_TOKEN
 from db import init_db
 from services import product_service, scheduler
 
-from handlers import start, common, admin as admin_handlers, products, admin_orders, orders, customer
+from handlers import start, common, admin as admin_handlers, products, admin_orders, orders, rates, customer
 
 
 async def main():
@@ -26,6 +26,7 @@ async def main():
     dp.include_router(products.router)
     dp.include_router(admin_orders.router)
     dp.include_router(orders.router)
+    dp.include_router(rates.router)
     dp.include_router(customer.router)
 
     await bot.delete_webhook(drop_pending_updates=True)

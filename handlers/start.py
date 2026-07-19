@@ -26,17 +26,22 @@ async def cmd_start(message: Message):
         )
         return
 
+    # اگه قبلا سفارشی ثبت کرده ولی پروفایلش کامل نشده، اول مشخصات رو می‌گیریم
+    # و منوی اصلی (محصولات/سفارش‌ها/…) رو نشون نمی‌دیم تا تموم بشه.
+    needs_profile = False
+    if not await user_service.is_profile_completed(message.from_user.id):
+        existing_orders = await order_service.get_orders_for_user(message.from_user.id)
+        needs_profile = bool(existing_orders)
+
+    if needs_profile:
+        await message.answer(f"سلام {message.from_user.full_name} 👋")
+        from handlers.customer import start_profile_collection
+
+        await start_profile_collection(message.bot, message.from_user.id)
+        return
+
     await message.answer(
         f"سلام {message.from_user.full_name} 👋\nبه فروشگاه ما خوش آمدید.\n"
         "برای دیدن و سفارش محصولات فعلی روی «🛍 محصولات» بزنید.",
         reply_markup=customer_main_menu(),
     )
-
-    # اگه قبلا (مثلا زیر یه پست توی گروه) سفارشی ثبت کرده ولی پروفایلش کامل نشده،
-    # همینجا و بدون هیچ مرحله‌ی اضافه‌ای، جمع‌آوری اطلاعاتش رو شروع می‌کنیم.
-    if not await user_service.is_profile_completed(message.from_user.id):
-        existing_orders = await order_service.get_orders_for_user(message.from_user.id)
-        if existing_orders:
-            from handlers.customer import start_profile_collection
-
-            await start_profile_collection(message.bot, message.from_user.id)

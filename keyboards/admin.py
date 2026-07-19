@@ -6,5 +6,6 @@ def admin_main_menu() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="➕ افزودن محصول")],
         [KeyboardButton(text="📦 لیست محصولات")],
         [KeyboardButton(text="🧾 سفارش‌ها")],
+        [KeyboardButton(text="💱 نرخ ارز")],
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)

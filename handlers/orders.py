@@ -3,7 +3,7 @@ from aiogram.types import CallbackQuery
 
 from config import GROUP_ID
 from services import product_service, order_service, user_service
-from keyboards.orders import product_order_keyboard, start_bot_prompt_keyboard
+from keyboards.orders import start_bot_prompt_keyboard
 
 router = Router()
 
@@ -15,10 +15,7 @@ async def refresh_product_message(bot, product_id: int) -> None:
         return
 
     caption = await product_service.build_caption_with_buyers(product)
-    
-    colors = product_service.get_colors(product)
-    sizes = product_service.get_sizes(product)
-    keyboard = product_order_keyboard(product.id, colors, sizes)
+    keyboard = product_service.order_keyboard_for_product(product)
 
     try:
         await bot.edit_message_text(
@@ -77,6 +74,11 @@ async def order_combo_selected(callback: CallbackQuery):
         await callback.answer("این محصول دیگر موجود نیست.", show_alert=True)
         return
 
+    if product_service.is_expired(product):
+        await callback.answer("⛔ مهلت ثبت سفارش این محصول به پایان رسیده است.", show_alert=True)
+        await refresh_product_message(callback.bot, product_id)
+        return
+
     if await order_service.is_sold_out(product_id):
         await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
         return
@@ -110,6 +112,9 @@ async def order_combo_selected(callback: CallbackQuery):
             msg += f" ({'، '.join(parts)})"
         msg += "!"
         await callback.answer(msg, show_alert=True)
+    elif status == "expired":
+        await callback.answer("⛔ مهلت ثبت سفارش این محصول به پایان رسیده است.", show_alert=True)
+        await refresh_product_message(callback.bot, product_id)
     elif status == "sold_out":
         await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
     else:

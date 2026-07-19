@@ -36,6 +36,7 @@ class AddProduct(StatesGroup):
     sizes = State()
     confirm = State()
     schedule_time = State()
+    expire_time = State()
 
 
 # ---------- مرحله عنوان ----------
@@ -250,7 +251,42 @@ async def get_schedule_time(message: Message, state: FSMContext):
         await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
         return
 
+    await state.update_data(scheduled_at=target)
+    await state.set_state(AddProduct.expire_time)
+    await message.answer(
+        "مهلت ثبت سفارش تا کی باشه؟ (بعد از این زمان دیگه کسی نمی‌تونه سفارش بده)\n"
+        "یکی از این فرمت‌ها رو بفرستید:\n"
+        "• «امروز 18:30»\n"
+        "• «فردا 09:00»\n"
+        "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)"
+    )
+
+
+# ---------- مهلت ثبت سفارش ----------
+@router.message(AddProduct.expire_time)
+async def get_expire_time(message: Message, state: FSMContext):
+    expires_at = scheduler.parse_scheduled_time(message.text)
+
+    if expires_at is None:
+        await message.answer(
+            "فرمت زمان قابل تشخیص نبود 🤔 یکی از این‌ها رو امتحان کنید:\n"
+            "«امروز 18:30» یا «فردا 09:00» یا «2026-07-30 18:30»"
+        )
+        return
+
+    if expires_at < scheduler.now_local():
+        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+        return
+
     data = await state.get_data()
+    scheduled_at = data["scheduled_at"]
+    if expires_at <= scheduled_at:
+        await message.answer(
+            "مهلت سفارش باید بعد از زمان پست در گروه باشه. "
+            f"زمان پست: {scheduled_at.strftime('%Y-%m-%d %H:%M')}"
+        )
+        return
+
     product = await product_service.create_product(
         title=data["title"],
         description=data.get("description"),
@@ -260,13 +296,17 @@ async def get_schedule_time(message: Message, state: FSMContext):
         images=data["images"],
         colors=data.get("colors"),
         sizes=data.get("sizes"),
-        scheduled_at=target.replace(tzinfo=None),
+        scheduled_at=scheduled_at.replace(tzinfo=None),
+        expires_at=expires_at.replace(tzinfo=None),
     )
 
-    scheduler.schedule_product_post(message.bot, product.id, target)
+    scheduler.schedule_product_post(message.bot, product.id, scheduled_at)
+    scheduler.schedule_product_expire(message.bot, product.id, expires_at)
 
     await state.clear()
     await message.answer(
-        f"✅ محصول ثبت شد و سرِ ساعت {target.strftime('%Y-%m-%d %H:%M')} خودکار توی گروه پست میشه.",
+        f"✅ محصول ثبت شد.\n"
+        f"📌 پست در گروه: {scheduled_at.strftime('%Y-%m-%d %H:%M')}\n"
+        f"⏰ مهلت سفارش تا: {expires_at.strftime('%Y-%m-%d %H:%M')}",
         reply_markup=admin_main_menu(),
     )

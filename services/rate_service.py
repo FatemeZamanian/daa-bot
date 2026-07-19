@@ -1,0 +1,48 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from db import async_session
+from models.exchange_rate import ExchangeRate
+
+
+async def upsert_rate(currency: str, rate_to_toman: float) -> ExchangeRate:
+    async with async_session() as session:
+        result = await session.execute(
+            select(ExchangeRate).where(ExchangeRate.currency == currency)
+        )
+        row = result.scalar_one_or_none()
+        now = datetime.now(timezone.utc)
+        if row:
+            row.rate_to_toman = rate_to_toman
+            row.updated_at = now
+        else:
+            row = ExchangeRate(
+                currency=currency,
+                rate_to_toman=rate_to_toman,
+                updated_at=now,
+            )
+            session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        return row
+
+
+async def get_all_rates() -> list[ExchangeRate]:
+    async with async_session() as session:
+        result = await session.execute(
+            select(ExchangeRate).order_by(ExchangeRate.currency)
+        )
+        return list(result.scalars().all())
+
+
+def format_rates_message(rates: list[ExchangeRate]) -> str:
+    if not rates:
+        return "هنوز هیچ نرخی ثبت نشده است."
+
+    lines = ["💱 نرخ ارز (به تومان):\n"]
+    for r in rates:
+        updated = r.updated_at.strftime("%Y-%m-%d %H:%M") if r.updated_at else "-"
+        lines.append(f"• ۱ {r.currency} = {r.rate_to_toman:,.0f} تومان")
+        lines.append(f"  آخرین بروزرسانی: {updated}")
+    return "\n".join(lines)

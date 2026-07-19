@@ -22,6 +22,16 @@ async def is_sold_out(product_id: int) -> bool:
         return active_orders_count >= product.max_orders
 
 
+async def is_expired(product_id: int) -> bool:
+    """آیا مهلت ثبت سفارش محصول تمام شده است؟"""
+    from services import product_service
+
+    product = await product_service.get_product(product_id)
+    if product is None:
+        return True
+    return product_service.is_expired(product)
+
+
 async def create_order(
     product_id: int,
     user_id: int,
@@ -32,12 +42,17 @@ async def create_order(
 ) -> tuple[Order | None, str]:
     """
     یک سفارش جدید ثبت می‌کند.
-    وضعیت خروجی یکی از created، duplicate یا sold_out است.
+    وضعیت خروجی یکی از created، duplicate، sold_out یا expired است.
     """
     async with async_session() as session:
         product = await session.get(Product, product_id)
         if product is None:
             return None, "sold_out"
+
+        from services.product_service import is_expired as product_is_expired
+
+        if product_is_expired(product):
+            return None, "expired"
 
         active_orders_count = await session.scalar(
             select(func.count())
@@ -115,3 +130,40 @@ async def cancel_order(order_id: int) -> Order | None:
         await session.commit()
         await session.refresh(order)
         return order
+
+
+async def update_order(
+    order_id: int,
+    color: str | None = None,
+    size: str | None = None,
+) -> tuple[Order | None, str]:
+    """
+    رنگ/سایز سفارش فعال رو عوض می‌کند (فقط ادمین).
+    وضعیت خروجی: updated، not_found، duplicate یا unchanged.
+    """
+    async with async_session() as session:
+        order = await session.get(Order, order_id)
+        if order is None or order.status == "cancelled":
+            return None, "not_found"
+
+        if order.color == color and order.size == size:
+            return order, "unchanged"
+
+        existing = await session.execute(
+            select(Order).where(
+                Order.product_id == order.product_id,
+                Order.user_id == order.user_id,
+                Order.color == color,
+                Order.size == size,
+                Order.status == "active",
+                Order.id != order_id,
+            )
+        )
+        if existing.scalar_one_or_none():
+            return None, "duplicate"
+
+        order.color = color
+        order.size = size
+        await session.commit()
+        await session.refresh(order)
+        return order, "updated"

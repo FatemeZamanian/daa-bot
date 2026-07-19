@@ -68,6 +68,7 @@ async def create_product(
     colors: list[str] | None = None,
     sizes: list[str] | None = None,
     scheduled_at: datetime | None = None,
+    expires_at: datetime | None = None,
 ) -> Product:
     async with async_session() as session:
         product = Product(
@@ -80,6 +81,7 @@ async def create_product(
             colors=json.dumps(colors) if colors else None,
             sizes=json.dumps(sizes) if sizes else None,
             scheduled_at=scheduled_at,
+            expires_at=expires_at,
         )
         session.add(product)
         await session.commit()
@@ -104,6 +106,20 @@ async def get_posted_products() -> list[Product]:
             select(Product).where(Product.posted.is_(True)).order_by(Product.id.desc())
         )
         return list(result.scalars().all())
+
+
+async def get_available_products() -> list[Product]:
+    """محصولات پست‌شده‌ای که هنوز موجودند و مهلت سفارش‌شان نگذشته است."""
+    from services import order_service
+
+    available = []
+    for product in await get_posted_products():
+        if is_expired(product):
+            continue
+        if await order_service.is_sold_out(product.id):
+            continue
+        available.append(product)
+    return available
 
 
 async def get_unposted_scheduled_products() -> list[Product]:
@@ -136,6 +152,18 @@ def get_sizes(product: Product) -> list[str]:
     return json.loads(product.sizes) if product.sizes else []
 
 
+def is_expired(product: Product) -> bool:
+    """آیا مهلت ثبت سفارش این محصول تمام شده؟"""
+    if product.expires_at is None:
+        return False
+    from services.scheduler import IRAN_TZ, now_local
+
+    expires = product.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=IRAN_TZ)
+    return now_local() >= expires
+
+
 def build_caption(product: Product, buyers: list[str] | None = None) -> str:
     lines = [f"🛍 <b>{product.title}</b>", ""]
     if product.description:
@@ -152,8 +180,17 @@ def build_caption(product: Product, buyers: list[str] | None = None) -> str:
     if sizes:
         lines.append(f"📏 سایزبندی: {', '.join(sizes)}")
 
+    if product.expires_at:
+        lines.append(f"⏰ مهلت سفارش تا: {product.expires_at.strftime('%Y-%m-%d %H:%M')}")
+
     lines.append("")
-    if buyers:
+    if is_expired(product):
+        lines.append("⛔ مهلت ثبت سفارش این محصول به پایان رسیده است.")
+        if buyers:
+            lines.append("")
+            lines.append("✅ <b>سفارش‌دهندگان:</b>")
+            lines.extend(buyers)
+    elif buyers:
         lines.append("✅ <b>سفارش‌دهندگان:</b>")
         lines.extend(buyers)
     else:
@@ -179,16 +216,21 @@ async def build_caption_with_buyers(product: Product) -> str:
         buyers.append(f"{i}. {handle}")
     return build_caption(product, buyers)
 
+def order_keyboard_for_product(product: Product):
+    """کیبورد سفارش؛ اگر مهلت گذشته باشد None برمی‌گرداند تا دکمه‌ها حذف شوند."""
+    if is_expired(product):
+        return None
+    from keyboards.orders import product_order_keyboard
+
+    return product_order_keyboard(product.id, get_colors(product), get_sizes(product))
+
+
 async def post_to_group(bot: Bot, product: Product):
     from config import GROUP_ID
-    from keyboards.orders import product_order_keyboard
 
     images = get_images(product)
     caption = build_caption(product)
-    
-    colors = get_colors(product)
-    sizes = get_sizes(product)
-    keyboard = product_order_keyboard(product.id, colors, sizes)
+    keyboard = order_keyboard_for_product(product)
 
     if images:
         if len(images) == 1:
@@ -217,17 +259,14 @@ async def post_to_group(bot: Bot, product: Product):
 
 
 async def restore_order_buttons(bot: Bot) -> None:
-    """دکمه‌ی سفارش همه‌ی پست‌های قدیمیِ ثبت‌شده را دوباره روی پیام محصول اعمال می‌کند."""
+    """دکمه‌ی سفارش پست‌های فعال را اعمال می‌کند؛ برای منقضی‌شده‌ها دکمه را برمی‌دارد."""
     from config import GROUP_ID
-    from keyboards.orders import product_order_keyboard
 
     for product in await get_posted_products():
         if not product.group_message_id:
             continue
 
-        colors = get_colors(product)
-        sizes = get_sizes(product)
-        keyboard = product_order_keyboard(product.id, colors, sizes)
+        keyboard = order_keyboard_for_product(product)
 
         try:
             await bot.edit_message_reply_markup(

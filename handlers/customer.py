@@ -1,8 +1,9 @@
 from aiogram import Router, F
 from aiogram.exceptions import TelegramForbiddenError
-from aiogram.types import Message
+from aiogram.types import Message, ReplyKeyboardRemove
 
-from services import order_service, user_service
+from keyboards.customer import customer_main_menu
+from services import order_service, product_service, rate_service, user_service
 
 router = Router()
 # هیچ‌کدوم از این هندلرها نباید توی گروه فعال بشن - این ربات فقط توی پیوی با کاربر صحبت می‌کنه
@@ -18,6 +19,7 @@ async def start_profile_collection(bot, user_id: int) -> bool:
     """
     بعد از اولین سفارشِ موفق یک کاربر صدا زده میشه تا اطلاعاتش رو در پیوی بگیریم.
     اگه پیام با موفقیت ارسال بشه True برمی‌گردونه، وگرنه (مثلا کاربر ربات رو استارت نزده) False.
+    در طول این مرحله منوی اصلی (محصولات/سفارش‌ها/…) مخفی می‌مونه.
     """
     _pending_profile[user_id] = {"step": "full_name", "data": {}}
     try:
@@ -27,6 +29,7 @@ async def start_profile_collection(bot, user_id: int) -> bool:
             "چون این خرید اولتونه، برای تکمیل سفارش چند تا اطلاعات لازم داریم.\n\n"
             "لطفاً <b>نام و نام‌خانوادگی</b> رو بفرستید:",
             parse_mode="HTML",
+            reply_markup=ReplyKeyboardRemove(),
         )
         return True
     except TelegramForbiddenError:
@@ -60,14 +63,39 @@ async def continue_profile_collection(message: Message):
             phone=text,
         )
         _pending_profile.pop(message.from_user.id, None)
-        await message.answer("ممنون! اطلاعاتتون با موفقیت ثبت شد ✅\nسفارشتون به زودی پردازش میشه.")
+        await message.answer(
+            "ممنون! اطلاعاتتون با موفقیت ثبت شد ✅\nسفارشتون به زودی پردازش میشه.",
+            reply_markup=customer_main_menu(),
+        )
 
 
 @router.message(F.text == "🛍 محصولات")
 async def show_products(message: Message):
-    await message.answer(
-        "محصولات فروشگاه در گروه منتشر می‌شن. برای ثبت سفارش، روی دکمه «🛒 ثبت سفارش» زیر هر محصول بزنید 🌹"
-    )
+    """محصولات موجود و غیرمنقضی را با دکمه سفارش در پیوی نشان می‌دهد."""
+    products = await product_service.get_available_products()
+    if not products:
+        await message.answer("در حال حاضر محصولی برای سفارش موجود نیست. کمی بعد دوباره سر بزنید 🌹")
+        return
+
+    await message.answer(f"🛍 {len(products)} محصول موجود برای سفارش:")
+
+    for product in products:
+        images = product_service.get_images(product)
+        caption = product_service.build_caption(product)
+        keyboard = product_service.order_keyboard_for_product(product)
+
+        if images:
+            if len(images) == 1:
+                await message.answer_photo(images[0])
+            else:
+                from aiogram.types import InputMediaPhoto
+
+                media = [InputMediaPhoto(media=img) for img in images]
+                await message.answer_media_group(media)
+
+            await message.answer(caption, parse_mode="HTML", reply_markup=keyboard)
+        else:
+            await message.answer(caption, parse_mode="HTML", reply_markup=keyboard)
 
 
 @router.message(F.text == "📦 سفارش‌های من")
@@ -88,6 +116,12 @@ async def my_orders(message: Message):
         blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {created}")
 
     await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))
+
+
+@router.message(F.text == "💱 نرخ ارز")
+async def show_rates(message: Message):
+    rates = await rate_service.get_all_rates()
+    await message.answer(rate_service.format_rates_message(rates))
 
 
 @router.message(F.text == "📞 پشتیبانی")

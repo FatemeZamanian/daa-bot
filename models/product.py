@@ -25,6 +25,8 @@ class Product(Base):
 
     # زمان‌بندی ارسال در گروه - زمان به‌صورت محلی (Asia/Tehran) و بدون tzinfo ذخیره می‌شه
     scheduled_at = Column(DateTime, nullable=True)
+    # مهلت ثبت سفارش - بعد از این زمان کاربران نمی‌تونن سفارش بدن (محلی، بدون tzinfo)
+    expires_at = Column(DateTime, nullable=True)
     posted = Column(Boolean, nullable=False, default=False)
     group_message_id = Column(Integer, nullable=True)
 

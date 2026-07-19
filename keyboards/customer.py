@@ -5,6 +5,7 @@ def customer_main_menu() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton(text="🛍 محصولات")],
         [KeyboardButton(text="📦 سفارش‌های من")],
+        [KeyboardButton(text="💱 نرخ ارز")],
         [KeyboardButton(text="📞 پشتیبانی")],
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)

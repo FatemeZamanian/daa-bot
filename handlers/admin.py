@@ -31,5 +31,10 @@ async def list_products(message: Message):
         await message.answer("هنوز هیچ محصولی ثبت نشده است.")
         return
 
-    lines = [f"#{p.id} - {p.title} - {p.price:,.0f} {p.currency}" for p in products]
+    lines = []
+    for p in products:
+        line = f"#{p.id} - {p.title} - {p.price:,.0f} {p.currency}"
+        if p.expires_at:
+            line += f" | مهلت تا {p.expires_at.strftime('%Y-%m-%d %H:%M')}"
+        lines.append(line)
     await message.answer("📦 لیست محصولات:\n\n" + "\n".join(lines))

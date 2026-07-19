@@ -217,78 +217,18 @@ async def post_to_group(bot: Bot, product: Product):
 
 
 async def restore_order_buttons(bot: Bot) -> None:
-    from config import GROUP_ID
-    from keyboards.orders import product_order_keyboard
-
-    for product in await get_posted_products():
-        if not product.group_message_id:
-            continue
-        
-        colors = get_colors(product)
-        sizes = get_sizes(product)
-        keyboard = product_order_keyboard(product.id, colors, sizes)
-            
-        try:
-            await bot.edit_message_reply_markup(
-                chat_id=GROUP_ID,
-                message_id=product.group_message_id,
-                reply_markup=keyboard,
-            )
-        except Exception:
-            continue
-    from config import GROUP_ID
-    from keyboards.orders import product_order_keyboard
-
-    for product in await get_posted_products():
-        if not product.group_message_id:
-            continue
-        
-        colors = get_colors(product)
-        sizes = get_sizes(product)
-        keyboard = product_order_keyboard(product.id, colors, sizes)
-            
-        try:
-            await bot.edit_message_reply_markup(
-                chat_id=GROUP_ID,
-                message_id=product.group_message_id,
-                reply_markup=keyboard,
-            )
-        except Exception:
-            continue
-    from config import GROUP_ID
-    from keyboards.orders import product_order_keyboard
-
-    for product in await get_posted_products():
-        if not product.group_message_id:
-            continue
-        
-        colors = get_colors(product)
-        sizes = get_sizes(product)
-        keyboard = product_order_keyboard(product.id, colors, sizes)
-            
-        try:
-            await bot.edit_message_reply_markup(
-                chat_id=GROUP_ID,
-                message_id=product.group_message_id,
-                reply_markup=keyboard,
-            )
-        except Exception:
-            continue
     """دکمه‌ی سفارش همه‌ی پست‌های قدیمیِ ثبت‌شده را دوباره روی پیام محصول اعمال می‌کند."""
     from config import GROUP_ID
-    from keyboards.orders import product_options_keyboard, order_start_keyboard
+    from keyboards.orders import product_order_keyboard
 
     for product in await get_posted_products():
         if not product.group_message_id:
             continue
-        
+
         colors = get_colors(product)
         sizes = get_sizes(product)
-        if colors or sizes:
-            keyboard = product_options_keyboard(product.id, colors, sizes)
-        else:
-            keyboard = order_start_keyboard(product.id)
-            
+        keyboard = product_order_keyboard(product.id, colors, sizes)
+
         try:
             await bot.edit_message_reply_markup(
                 chat_id=GROUP_ID,

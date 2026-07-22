@@ -10,8 +10,8 @@ router = Router()
 # (توی گروه فقط زیرِ پست محصولات، از طریق دکمه‌های شیشه‌ای، فعالیت می‌کنه)
 router.message.filter(F.chat.type == "private")
 
-# مکالمه‌ی درون‌حافظه‌ای برای گرفتن نام/آدرس/تلفن از خریدارِ اولی
-# ساختار: {user_id: {"step": "full_name" | "address" | "phone", "data": {...}}}
+# مکالمه‌ی درون‌حافظه‌ای برای گرفتن/ویرایش نام/آدرس/تلفن
+# ساختار: {user_id: {"step": "full_name" | "address" | "phone", "data": {...}, "mode": "collect" | "edit"}}
 _pending_profile: dict[int, dict] = {}
 
 
@@ -21,7 +21,7 @@ async def start_profile_collection(bot, user_id: int) -> bool:
     اگه پیام با موفقیت ارسال بشه True برمی‌گردونه، وگرنه (مثلا کاربر ربات رو استارت نزده) False.
     در طول این مرحله منوی اصلی (محصولات/سفارش‌ها/…) مخفی می‌مونه.
     """
-    _pending_profile[user_id] = {"step": "full_name", "data": {}}
+    _pending_profile[user_id] = {"step": "full_name", "data": {}, "mode": "collect"}
     try:
         await bot.send_message(
             user_id,
@@ -37,10 +37,43 @@ async def start_profile_collection(bot, user_id: int) -> bool:
         return False
 
 
+async def start_profile_edit(message: Message) -> None:
+    """شروع جریان ویرایش اطلاعات کاربر در پیوی."""
+    user = await user_service.get_user(message.from_user.id)
+    _pending_profile[message.from_user.id] = {"step": "full_name", "data": {}, "mode": "edit"}
+
+    current = ""
+    if user and user.profile_completed:
+        current = (
+            "📋 اطلاعات فعلی شما:\n"
+            f"• نام: {user.real_name or '—'}\n"
+            f"• آدرس: {user.address or '—'}\n"
+            f"• تلفن: {user.phone or '—'}\n\n"
+        )
+
+    await message.answer(
+        f"{current}"
+        "برای ویرایش، لطفاً <b>نام و نام‌خانوادگی</b> جدید رو بفرستید:\n"
+        "(برای انصراف /cancel بزنید)",
+        parse_mode="HTML",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+
 @router.message(lambda message: bool(message.from_user) and message.from_user.id in _pending_profile)
 async def continue_profile_collection(message: Message):
-    step = _pending_profile[message.from_user.id]
     text = (message.text or "").strip()
+
+    # انصراف از ویرایش/تکمیل اطلاعات
+    if text in ("/cancel", "انصراف"):
+        _pending_profile.pop(message.from_user.id, None)
+        await message.answer(
+            "عملیات لغو شد. ❌",
+            reply_markup=customer_main_menu(),
+        )
+        return
+
+    step = _pending_profile[message.from_user.id]
     if not text:
         await message.answer("لطفاً به‌صورت متنی ارسال کنید.")
         return
@@ -62,27 +95,36 @@ async def continue_profile_collection(message: Message):
             address=step["data"]["address"],
             phone=text,
         )
+        mode = step.get("mode", "collect")
         _pending_profile.pop(message.from_user.id, None)
-        await message.answer(
-            "ممنون! اطلاعاتتون با موفقیت ثبت شد ✅\nسفارشتون به زودی پردازش میشه.",
-            reply_markup=customer_main_menu(),
-        )
+        if mode == "edit":
+            await message.answer(
+                "اطلاعاتتون با موفقیت به‌روزرسانی شد ✅",
+                reply_markup=customer_main_menu(),
+            )
+        else:
+            await message.answer(
+                "ممنون! اطلاعاتتون با موفقیت ثبت شد ✅\nسفارشتون به زودی پردازش میشه.",
+                reply_markup=customer_main_menu(),
+            )
 
 
 @router.message(F.text == "🛍 محصولات")
 async def show_products(message: Message):
-    """محصولات موجود و غیرمنقضی را با دکمه سفارش در پیوی نشان می‌دهد."""
+    """لیست محصولات قابل سفارش را فقط برای مشاهده در پیوی نشان می‌دهد (بدون دکمه ثبت سفارش)."""
     products = await product_service.get_available_products()
     if not products:
         await message.answer("در حال حاضر محصولی برای سفارش موجود نیست. کمی بعد دوباره سر بزنید 🌹")
         return
 
-    await message.answer(f"🛍 {len(products)} محصول موجود برای سفارش:")
+    await message.answer(
+        f"🛍 {len(products)} محصول قابل سفارش:\n"
+        "⚠️ برای ثبت سفارش به گروه مراجعه کنید و از دکمه‌های زیر پست محصول استفاده کنید."
+    )
 
     for product in products:
         images = product_service.get_images(product)
         caption = product_service.build_caption(product)
-        keyboard = product_service.order_keyboard_for_product(product)
 
         if images:
             if len(images) == 1:
@@ -93,9 +135,14 @@ async def show_products(message: Message):
                 media = [InputMediaPhoto(media=img) for img in images]
                 await message.answer_media_group(media)
 
-            await message.answer(caption, parse_mode="HTML", reply_markup=keyboard)
+            await message.answer(caption, parse_mode="HTML")
         else:
-            await message.answer(caption, parse_mode="HTML", reply_markup=keyboard)
+            await message.answer(caption, parse_mode="HTML")
+
+
+@router.message(F.text == "✏️ ویرایش اطلاعات")
+async def edit_profile(message: Message):
+    await start_profile_edit(message)
 
 
 @router.message(F.text == "📦 سفارش‌های من")

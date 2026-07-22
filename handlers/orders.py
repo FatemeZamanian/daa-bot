@@ -66,6 +66,15 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str,
 
 @router.callback_query(F.data.startswith("order:combo:"))
 async def order_combo_selected(callback: CallbackQuery):
+    # سفارش فقط از داخل گروه مجاز است — پیوی فقط برای مشاهده‌ی لیست محصولات
+    if not callback.message or callback.message.chat.id != GROUP_ID:
+        await callback.answer(
+            "⛔ ثبت سفارش فقط از داخل گروه امکان‌پذیر است.\n"
+            "لطفاً از پست محصول در گروه سفارش ثبت کنید.",
+            show_alert=True,
+        )
+        return
+
     _, _, product_id, color_idx, size_idx = callback.data.split(":")
     product_id = int(product_id)
 

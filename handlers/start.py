@@ -42,6 +42,7 @@ async def cmd_start(message: Message):
 
     await message.answer(
         f"سلام {message.from_user.full_name} 👋\nبه فروشگاه ما خوش آمدید.\n"
-        "برای دیدن و سفارش محصولات فعلی روی «🛍 محصولات» بزنید.",
+        "برای دیدن محصولات قابل سفارش روی «🛍 محصولات» بزنید.\n"
+        "⚠️ ثبت سفارش فقط از داخل گروه امکان‌پذیر است.",
         reply_markup=customer_main_menu(),
     )

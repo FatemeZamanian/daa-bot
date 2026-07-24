@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Text, DateTime, Boolean
+from sqlalchemy import Column, Integer, String, Float, Text, DateTime, Boolean, ForeignKey
 from sqlalchemy.sql import func
 
 from db import Base
@@ -15,6 +15,8 @@ class Product(Base):
     currency = Column(String(20), nullable=False, default="لیر")
     # حداکثر تعداد سفارش فعال برای محصول
     max_orders = Column(Integer, nullable=True)
+    # کارتی که واریزی سفارش‌های این محصول باید بهش انجام بشه
+    card_id = Column(Integer, ForeignKey("payment_cards.id"), nullable=True)
 
     # لیست file_id عکس‌های تلگرام به صورت JSON
     images = Column(Text, nullable=True)

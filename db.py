@@ -14,11 +14,12 @@ async_session = async_sessionmaker(engine, expire_on_commit=False)
 
 async def init_db():
     # ایمپورت مدل‌ها قبل از ساخت جدول‌ها ضروریه تا SQLAlchemy اونا رو بشناسه
-    from models import product, order, user, exchange_rate  # noqa: F401
+    from models import product, order, user, exchange_rate, payment_card  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await _ensure_products_columns(conn)
+        await _ensure_orders_columns(conn)
 
 
 async def _ensure_products_columns(conn) -> None:
@@ -26,7 +27,27 @@ async def _ensure_products_columns(conn) -> None:
     ستون‌های جدید جدول products در نسخه‌های قدیمی‌تر دیتابیس وجود ندارن.
     چون create_all فقط جدول‌های جدید رو می‌سازه (نه تغییر جدول‌های موجود)،
     این تابع در صورت نبودِ ستون، به‌صورت دستی اضافه‌اش می‌کنه.
+
+    هم از SQLite و هم از PostgreSQL پشتیبانی می‌کنه (روی یه دیتابیس تازه که
+    create_all هر سه ستون رو از اول ساخته، این تابع عملاً کاری انجام نمی‌ده؛
+    فایده‌اش برای وقتیه که یه دیتابیس قدیمی‌تر رو آپدیت می‌کنید).
     """
+    if engine.dialect.name == "postgresql":
+        # پستگرس از IF NOT EXISTS پشتیبانی می‌کنه، پس نیازی به چک دستی ستون‌ها نیست
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS currency VARCHAR(20) NOT NULL DEFAULT 'لیر'"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS max_orders INTEGER"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS card_id INTEGER"
+        )
+        return
+
     if engine.dialect.name != "sqlite":
         return
 
@@ -40,3 +61,34 @@ async def _ensure_products_columns(conn) -> None:
         await conn.exec_driver_sql("ALTER TABLE products ADD COLUMN max_orders INTEGER")
     if "expires_at" not in columns:
         await conn.exec_driver_sql("ALTER TABLE products ADD COLUMN expires_at DATETIME")
+    if "card_id" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE products ADD COLUMN card_id INTEGER")
+
+
+async def _ensure_orders_columns(conn) -> None:
+    """معادلِ _ensure_products_columns برای ستون‌های جدیدِ جدول orders (فیچر فاکتور/کارت)."""
+    if engine.dialect.name == "postgresql":
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid'"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS card_id INTEGER"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_message_id INTEGER"
+        )
+        return
+
+    if engine.dialect.name != "sqlite":
+        return
+
+    result = await conn.exec_driver_sql("PRAGMA table_info(orders)")
+    columns = [row[1] for row in result.fetchall()]
+    if "payment_status" not in columns:
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid'"
+        )
+    if "card_id" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN card_id INTEGER")
+    if "invoice_message_id" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN invoice_message_id INTEGER")

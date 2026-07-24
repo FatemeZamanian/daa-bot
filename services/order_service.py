@@ -3,6 +3,7 @@ from sqlalchemy import func, select
 from db import async_session
 from models.order import Order
 from models.product import Product
+from models.payment_card import PaymentCard
 
 
 async def is_sold_out(product_id: int) -> bool:
@@ -167,3 +168,134 @@ async def update_order(
         await session.commit()
         await session.refresh(order)
         return order, "updated"
+
+
+# ==================== تایید سفارش و صدور فاکتور (فیچر کارت‌های واریزی) ====================
+
+async def get_pending_orders() -> list[Order]:
+    """
+    سفارش‌های فعال و پرداخت‌نشده (هنوز ادمین تاییدشون نکرده) - برای صفحه‌ی
+    چک‌باکسیِ تاییدِ ادمین.
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order)
+            .where(Order.status == "active", Order.payment_status == "unpaid")
+            .order_by(Order.product_id, Order.id)
+        )
+        return list(result.scalars().all())
+
+
+async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
+    """
+    سفارش‌های انتخاب‌شده توسط ادمین رو تایید می‌کنه.
+
+    منطق: سفارش‌ها بر اساس (کاربر، کارتِ محصول) گروه‌بندی می‌شن تا اگه یک کاربر
+    چند سفارش با کارت یکسان داشته باشه، فقط یک فاکتور با مبلغ جمع‌شده براش
+    ارسال بشه (به‌جای چند تراکنش جدا به یک کارت که ممکنه باعث مسدودی کارت بشه).
+
+    خروجی یک dict با کلیدهای:
+      - invoiced: لیست سفارش‌هایی که فاکتورشون با موفقیت ارسال شد
+      - skipped_no_card: سفارش‌هایی که محصولشون هنوز کارتی انتخاب نشده (باید از
+        «ویرایش محصول» یک کارت براشون تنظیم بشه)
+      - failed_dm: لیست (user_id, orders) که ارسال پیوی باهاشون شکست خورده
+        (معمولاً چون کاربر هنوز /start نزده)
+    """
+    async with async_session() as session:
+        orders: list[Order] = []
+        for order_id in order_ids:
+            order = await session.get(Order, order_id)
+            if order is None or order.status != "active" or order.payment_status != "unpaid":
+                continue
+            orders.append(order)
+
+        groups: dict[tuple[int, int], list[dict]] = {}
+        skipped_no_card: list[Order] = []
+
+        for order in orders:
+            product = await session.get(Product, order.product_id)
+            if product is None or not product.card_id:
+                skipped_no_card.append(order)
+                continue
+            key = (order.user_id, product.card_id)
+            groups.setdefault(key, []).append({"order": order, "product": product})
+
+        invoiced: list[Order] = []
+        failed_dm: list[tuple[int, list]] = []
+
+        for (user_id, card_id), items in groups.items():
+            card = await session.get(PaymentCard, card_id)
+            if card is None:
+                skipped_no_card.extend(i["order"] for i in items)
+                continue
+
+            total = sum(i["product"].price for i in items)
+            currency = items[0]["product"].currency
+
+            lines = ["🧾 <b>فاکتور خرید</b>", ""]
+            for i in items:
+                lines.append(
+                    f"• {i['product'].title} — {i['product'].price:,.0f} {i['product'].currency}"
+                )
+            lines += [
+                "",
+                f"💰 مبلغ قابل پرداخت: {total:,.0f} {currency}",
+                "",
+                f"💳 شماره کارت: <code>{card.card_number}</code>",
+            ]
+            if card.holder_name:
+                lines.append(f"👤 به نام: {card.holder_name}")
+            lines += [
+                "",
+                "✅ بعد از واریز، لطفاً عکسِ رسید رو دقیقاً روی همین پیام Reply کنید و بفرستید.",
+            ]
+            text = "\n".join(lines)
+
+            try:
+                sent = await bot.send_message(user_id, text, parse_mode="HTML")
+            except Exception:
+                failed_dm.append((user_id, [i["order"] for i in items]))
+                continue
+
+            for i in items:
+                o = i["order"]
+                o.payment_status = "invoiced"
+                o.card_id = card_id
+                o.invoice_message_id = sent.message_id
+                invoiced.append(o)
+
+        await session.commit()
+
+    return {
+        "invoiced": invoiced,
+        "skipped_no_card": skipped_no_card,
+        "failed_dm": failed_dm,
+    }
+
+
+async def find_invoiced_orders_by_message(user_id: int, invoice_message_id: int) -> list[Order]:
+    """پیدا کردن سفارش‌هایی که فاکتورشون همین پیام بوده - برای تطبیق رسیدِ ریپلای‌شده."""
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order).where(
+                Order.user_id == user_id,
+                Order.invoice_message_id == invoice_message_id,
+                Order.payment_status == "invoiced",
+            )
+        )
+        return list(result.scalars().all())
+
+
+async def mark_orders_paid(order_ids: list[int]) -> list[Order]:
+    async with async_session() as session:
+        updated = []
+        for order_id in order_ids:
+            order = await session.get(Order, order_id)
+            if order is None:
+                continue
+            order.payment_status = "paid"
+            updated.append(order)
+        await session.commit()
+        for o in updated:
+            await session.refresh(o)
+        return updated

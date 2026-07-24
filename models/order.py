@@ -20,4 +20,11 @@ class Order(Base):
     # active | cancelled - فقط ادمین می‌تونه لغو کنه
     status = Column(String(20), nullable=False, default="active")
 
+    # unpaid (تازه ثبت‌شده) | invoiced (ادمین تایید کرده و فاکتور ارسال شده) | paid (رسید دریافت شده)
+    payment_status = Column(String(20), nullable=False, default="unpaid")
+    # کارتی که فاکتور این سفارش باهاش صادر شده (موقع تایید ادمین ثبت میشه)
+    card_id = Column(Integer, ForeignKey("payment_cards.id"), nullable=True)
+    # آیدی پیامِ فاکتور که در پیوی کاربر ارسال شده - برای تشخیص رسید از روی ریپلای
+    invoice_message_id = Column(Integer, nullable=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())

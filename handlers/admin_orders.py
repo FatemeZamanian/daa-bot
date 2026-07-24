@@ -1,4 +1,6 @@
 from aiogram import Router, F
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import ADMIN_IDS
@@ -10,6 +12,10 @@ router.message.filter(F.from_user.id.in_(ADMIN_IDS))
 router.message.filter(F.chat.type == "private")
 router.callback_query.filter(F.from_user.id.in_(ADMIN_IDS))
 router.callback_query.filter(F.message.chat.type == "private")
+
+
+class ConfirmOrders(StatesGroup):
+    selecting = State()
 
 
 def _order_text(order, product_title: str) -> str:

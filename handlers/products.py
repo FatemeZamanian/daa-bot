@@ -36,6 +36,7 @@ class AddProduct(StatesGroup):
     colors = State()
     ask_sizes = State()
     sizes = State()
+    card = State()
     confirm = State()
     schedule_time = State()
     expire_time = State()
@@ -172,7 +173,7 @@ async def ask_sizes(callback: CallbackQuery, state: FSMContext):
         await callback.message.answer("سایزها رو با خط تیره (-) از هم جدا کنید. مثال: S-M-L-XL")
     else:
         await state.update_data(sizes=None)
-        await _show_preview(callback.message, state)
+        await _ask_card(callback.message, state)
     await callback.answer()
 
 
@@ -180,7 +181,37 @@ async def ask_sizes(callback: CallbackQuery, state: FSMContext):
 async def get_sizes(message: Message, state: FSMContext):
     sizes = [s.strip() for s in re.split(r"[-–—]", message.text) if s.strip()]
     await state.update_data(sizes=sizes)
-    await _show_preview(message, state)
+    await _ask_card(message, state)
+
+
+# ---------- انتخاب کارت واریزی ----------
+async def _ask_card(message: Message, state: FSMContext):
+    from services import card_service
+    from keyboards.cards import card_select_keyboard
+
+    cards = await card_service.get_active_cards()
+    if not cards:
+        await state.update_data(card_id=None)
+        await message.answer(
+            "⚠️ هنوز هیچ کارت فعالی ثبت نشده. این محصول فعلاً بدون کارتِ واریزی ساخته میشه؛ "
+            "بعداً می‌تونی از «ویرایش محصول» یک کارت براش انتخاب کنی."
+        )
+        await _show_preview(message, state)
+        return
+
+    await state.set_state(AddProduct.card)
+    await message.answer(
+        "واریزی سفارش‌های این محصول به کدوم کارت انجام بشه؟",
+        reply_markup=card_select_keyboard(cards, callback_prefix="product_card"),
+    )
+
+
+@router.callback_query(AddProduct.card, F.data.startswith("product_card:"))
+async def get_product_card(callback: CallbackQuery, state: FSMContext):
+    card_id = int(callback.data.split(":")[1])
+    await state.update_data(card_id=card_id)
+    await callback.answer()
+    await _show_preview(callback.message, state)
 
 
 # ---------- پیش‌نمایش نهایی ----------
@@ -188,7 +219,16 @@ async def _show_preview(message: Message, state: FSMContext):
     await state.set_state(AddProduct.confirm)
 
     data = await state.get_data()
-    preview = _build_preview_text(data)
+
+    card_line = None
+    if data.get("card_id"):
+        from services import card_service
+
+        card = await card_service.get_card(data["card_id"])
+        if card:
+            card_line = f"💳 کارت واریزی: {card.title} ({card.card_number})"
+
+    preview = _build_preview_text(data, card_line)
     images = data["images"]
 
     if len(images) == 1:
@@ -204,13 +244,15 @@ async def _show_preview(message: Message, state: FSMContext):
     await message.answer("مشخصات بالا رو بررسی کنید 👆", reply_markup=confirm_product_keyboard())
 
 
-def _build_preview_text(data: dict) -> str:
+def _build_preview_text(data: dict, card_line: str | None = None) -> str:
     lines = [f"🛍 <b>{data['title']}</b>", ""]
     if data.get("description"):
         lines.append(data["description"])
         lines.append("")
     lines.append(f"💰 قیمت: {data['price']:,.0f} {data['currency']}")
     lines.append(f"👥 ظرفیت سفارش: {data['max_orders']} نفر")
+    if card_line:
+        lines.append(card_line)
     if data.get("colors"):
         lines.append(f"🎨 رنگ‌بندی: {', '.join(data['colors'])}")
     if data.get("sizes"):
@@ -298,6 +340,7 @@ async def get_expire_time(message: Message, state: FSMContext):
         images=data["images"],
         colors=data.get("colors"),
         sizes=data.get("sizes"),
+        card_id=data.get("card_id"),
         scheduled_at=scheduled_at.replace(tzinfo=None),
         expires_at=expires_at.replace(tzinfo=None),
     )
@@ -326,6 +369,7 @@ class EditProduct(StatesGroup):
     max_orders = State()
     colors = State()
     sizes = State()
+    card = State()
     expires_at = State()
     scheduled_at = State()
 
@@ -348,7 +392,7 @@ async def _show_edit_menu(message: Message, state: FSMContext, product_id: int) 
     await state.set_state(EditProduct.menu)
     await state.update_data(product_id=product_id)
     await message.answer(
-        product_service.format_product_admin(product)
+        (await product_service.format_product_admin(product))
         + "\n\nکدوم بخش رو می‌خوای ویرایش کنی؟",
         reply_markup=edit_fields_keyboard(product.id, posted=product.posted),
     )
@@ -437,6 +481,22 @@ async def edit_field_pick(callback: CallbackQuery, state: FSMContext):
         await callback.answer()
         return
 
+    if field == "card":
+        from services import card_service
+        from keyboards.cards import card_select_keyboard
+
+        cards = await card_service.get_active_cards()
+        if not cards:
+            await callback.answer("هیچ کارت فعالی برای انتخاب وجود نداره.", show_alert=True)
+            return
+        await state.set_state(EditProduct.card)
+        await callback.message.answer(
+            "کارت جدید واریزی این محصول رو انتخاب کنید:",
+            reply_markup=card_select_keyboard(cards, callback_prefix="edit_product_card"),
+        )
+        await callback.answer()
+        return
+
     if field == "scheduled_at" and product.posted:
         await callback.answer("این محصول قبلاً پست شده؛ زمان پست قابل تغییر نیست.", show_alert=True)
         return
@@ -477,6 +537,18 @@ async def edit_currency(callback: CallbackQuery, state: FSMContext):
     product = await product_service.update_product(product_id, currency=currency)
     await _after_product_update(callback.bot, product)
     await callback.message.answer(f"✅ واحد ارز به «{currency}» تغییر کرد.")
+    await callback.answer()
+    await _show_edit_menu(callback.message, state, product_id)
+
+
+@router.callback_query(EditProduct.card, F.data.startswith("edit_product_card:"))
+async def edit_product_card(callback: CallbackQuery, state: FSMContext):
+    card_id = int(callback.data.split(":")[1])
+    data = await state.get_data()
+    product_id = data["product_id"]
+    product = await product_service.update_product(product_id, card_id=card_id)
+    await _after_product_update(callback.bot, product)
+    await callback.message.answer("✅ کارت واریزی این محصول به‌روز شد.")
     await callback.answer()
     await _show_edit_menu(callback.message, state, product_id)
 
@@ -623,4 +695,3 @@ async def edit_scheduled_at(message: Message, state: FSMContext):
     await _after_product_update(message.bot, product)
     await message.answer(f"✅ زمان پست به {scheduled_at.strftime('%Y-%m-%d %H:%M')} تغییر کرد.")
     await _show_edit_menu(message, state, data["product_id"])
-

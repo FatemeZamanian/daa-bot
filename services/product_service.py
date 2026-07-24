@@ -67,6 +67,7 @@ async def create_product(
     images: list[str],
     colors: list[str] | None = None,
     sizes: list[str] | None = None,
+    card_id: int | None = None,
     scheduled_at: datetime | None = None,
     expires_at: datetime | None = None,
 ) -> Product:
@@ -80,6 +81,7 @@ async def create_product(
             images=json.dumps(images),
             colors=json.dumps(colors) if colors else None,
             sizes=json.dumps(sizes) if sizes else None,
+            card_id=card_id,
             scheduled_at=scheduled_at,
             expires_at=expires_at,
         )
@@ -113,7 +115,7 @@ async def update_product(product_id: int, **fields) -> Product | None:
         return product
 
 
-def format_product_admin(product: Product) -> str:
+async def format_product_admin(product: Product) -> str:
     """خلاصه مشخصات محصول برای پنل ادمین."""
     lines = [
         f"📦 محصول #{product.id}",
@@ -128,6 +130,17 @@ def format_product_admin(product: Product) -> str:
     sizes = get_sizes(product)
     lines.append(f"🎨 رنگ‌ها: {', '.join(colors) if colors else '—'}")
     lines.append(f"📏 سایزها: {', '.join(sizes) if sizes else '—'}")
+
+    if product.card_id:
+        from services import card_service
+
+        card = await card_service.get_card(product.card_id)
+        lines.append(
+            f"💳 کارت واریزی: {card.title} ({card.card_number})" if card else "💳 کارت واریزی: (حذف‌شده)"
+        )
+    else:
+        lines.append("💳 کارت واریزی: — تنظیم نشده")
+
     if product.scheduled_at:
         lines.append(f"📌 زمان پست: {product.scheduled_at.strftime('%Y-%m-%d %H:%M')}")
     if product.expires_at:

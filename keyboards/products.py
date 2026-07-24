@@ -65,6 +65,7 @@ def edit_fields_keyboard(product_id: int, *, posted: bool) -> InlineKeyboardMark
         ],
         [
             InlineKeyboardButton(text="👥 ظرفیت", callback_data=f"edit_field:{product_id}:max_orders"),
+            InlineKeyboardButton(text="💳 کارت", callback_data=f"edit_field:{product_id}:card"),
         ],
         [
             InlineKeyboardButton(text="🎨 رنگ‌ها", callback_data=f"edit_field:{product_id}:colors"),

@@ -266,11 +266,56 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
 
         await session.commit()
 
+    if invoiced:
+        await _post_confirmations_by_product(invoiced, bot)
+
     return {
         "invoiced": invoiced,
         "skipped_no_card": skipped_no_card,
         "failed_dm": failed_dm,
     }
+
+
+async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> None:
+    """
+    بعد از تایید موفق، برای هر محصول یک پست (عکس محصول + لیست کسایی که همین الان
+    تایید شدن) در کانال تاییدی‌ها می‌ذاره.
+    """
+    import json as _json
+
+    from config import CONFIRM_CHANNEL_ID
+
+    if not CONFIRM_CHANNEL_ID:
+        return
+
+    by_product: dict[int, list[Order]] = {}
+    for o in invoiced_orders:
+        by_product.setdefault(o.product_id, []).append(o)
+
+    async with async_session() as session:
+        for product_id, orders in by_product.items():
+            product = await session.get(Product, product_id)
+            if product is None:
+                continue
+
+            lines = [f"✅ <b>{product.title}</b> - سفارش‌های تاییدشده:", ""]
+            for o in orders:
+                who = f"@{o.username}" if o.username else (o.full_name or f"آیدی عددی: {o.user_id}")
+                lines.append(f"• {who}")
+            caption = "\n".join(lines)
+
+            try:
+                images = _json.loads(product.images) if product.images else []
+            except Exception:
+                images = []
+
+            try:
+                if images:
+                    await bot.send_photo(CONFIRM_CHANNEL_ID, images[0], caption=caption, parse_mode="HTML")
+                else:
+                    await bot.send_message(CONFIRM_CHANNEL_ID, caption, parse_mode="HTML")
+            except Exception:
+                pass
 
 
 async def find_invoiced_orders_by_message(user_id: int, invoice_message_id: int) -> list[Order]:

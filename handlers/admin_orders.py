@@ -233,3 +233,118 @@ async def edit_order_apply(callback: CallbackQuery):
         reply_markup=_actions_keyboard(updated.id, can_edit=True),
     )
     await callback.answer("سفارش ویرایش شد ✅")
+
+
+# ==================== تایید چندتایی سفارش‌ها و صدور فاکتور ====================
+
+async def _render_pending(orders: list, selected: set[int]) -> tuple[str, InlineKeyboardMarkup]:
+    by_product: dict[int, list] = {}
+    for o in orders:
+        by_product.setdefault(o.product_id, []).append(o)
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for product_id, prod_orders in by_product.items():
+        product = await product_service.get_product(product_id)
+        title = product.title if product else "(محصول حذف‌شده)"
+        rows.append([InlineKeyboardButton(text=f"📦 {title}", callback_data="noop")])
+        for o in prod_orders:
+            name = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
+            variant = " / ".join(x for x in [o.color, o.size] if x)
+            variant_text = f" ({variant})" if variant else ""
+            mark = "✅" if o.id in selected else "⬜"
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=f"{mark} #{o.id} {name}{variant_text}",
+                        callback_data=f"pconf_toggle:{o.id}",
+                    )
+                ]
+            )
+
+    rows.append(
+        [InlineKeyboardButton(text=f"✅ تایید انتخاب‌شده‌ها ({len(selected)})", callback_data="pconf_go")]
+    )
+    rows.append([InlineKeyboardButton(text="❌ انصراف", callback_data="pconf_cancel")])
+
+    text = (
+        f"🧾 {len(orders)} سفارش در انتظار تایید.\n"
+        "روی هر سفارش بزن تا انتخاب/لغوِ انتخاب بشه، بعد «تایید انتخاب‌شده‌ها» رو بزن.\n\n"
+        "توجه: سفارش‌های یک کاربر که به یک کارت مربوطن، یکجا و با مبلغ جمع‌شده فاکتور می‌شن."
+    )
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.message(F.text == "💳 تایید و صدور فاکتور")
+async def list_pending_orders(message: Message, state: FSMContext):
+    orders = await order_service.get_pending_orders()
+    if not orders:
+        await message.answer("سفارش پرداخت‌نشده‌ای برای تایید وجود نداره.")
+        return
+
+    await state.set_state(ConfirmOrders.selecting)
+    await state.update_data(selected=[])
+    text, keyboard = await _render_pending(orders, set())
+    await message.answer(text, reply_markup=keyboard)
+
+
+@router.callback_query(ConfirmOrders.selecting, F.data == "noop")
+async def noop_callback(callback: CallbackQuery):
+    await callback.answer()
+
+
+@router.callback_query(ConfirmOrders.selecting, F.data.startswith("pconf_toggle:"))
+async def toggle_pending_order(callback: CallbackQuery, state: FSMContext):
+    order_id = int(callback.data.split(":")[1])
+    data = await state.get_data()
+    selected = set(data.get("selected", []))
+    selected.symmetric_difference_update({order_id})
+    await state.update_data(selected=list(selected))
+
+    orders = await order_service.get_pending_orders()
+    text, keyboard = await _render_pending(orders, selected)
+    try:
+        await callback.message.edit_text(text, reply_markup=keyboard)
+    except Exception:
+        # اگه متن تغییری نکرده باشه، تلگرام خطای "message is not modified" میده - بی‌خطره
+        pass
+    await callback.answer()
+
+
+@router.callback_query(ConfirmOrders.selecting, F.data == "pconf_cancel")
+async def cancel_pending_selection(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text("لغو شد ❌")
+    await callback.answer()
+
+
+@router.callback_query(ConfirmOrders.selecting, F.data == "pconf_go")
+async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    selected = list(set(data.get("selected", [])))
+    if not selected:
+        await callback.answer("هیچ سفارشی انتخاب نشده.", show_alert=True)
+        return
+
+    result = await order_service.confirm_orders_and_invoice(selected, callback.bot)
+    await state.clear()
+
+    lines = []
+    if result["invoiced"]:
+        lines.append(f"✅ فاکتور برای {len(result['invoiced'])} سفارش با موفقیت ارسال شد.")
+    if result["skipped_no_card"]:
+        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_card"])
+        lines.append(
+            f"⚠️ {len(result['skipped_no_card'])} سفارش رد شد چون محصولشون هنوز کارتی نداره: {ids}\n"
+            "از «ویرایش محصول» یک کارت براشون تنظیم کن و دوباره امتحان کن."
+        )
+    if result["failed_dm"]:
+        total_failed = sum(len(orders) for _, orders in result["failed_dm"])
+        lines.append(
+            f"⚠️ ارسال فاکتور به پیویِ {total_failed} سفارش شکست خورد "
+            "(احتمالاً کاربر هنوز /start نزده)."
+        )
+    if not lines:
+        lines.append("هیچ تغییری اعمال نشد.")
+
+    await callback.message.edit_text("\n\n".join(lines))
+    await callback.answer()

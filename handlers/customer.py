@@ -159,8 +159,14 @@ async def my_orders(message: Message):
         variant = " / ".join(x for x in [o.color, o.size] if x)
         variant_text = f" ({variant})" if variant else ""
         status = "❌ لغوشده توسط ادمین" if o.status == "cancelled" else "✅ فعال"
+        payment_labels = {
+            "unpaid": "⏳ در انتظار تایید ادمین",
+            "invoiced": "🧾 فاکتور ارسال‌شده - منتظر رسید",
+            "paid": "💳 پرداخت تاییدشده",
+        }
+        payment_status = payment_labels.get(o.payment_status, "")
         created = o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "-"
-        blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {created}")
+        blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {payment_status} | {created}")
 
     await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))
 
@@ -174,3 +180,53 @@ async def show_rates(message: Message):
 @router.message(F.text == "📞 پشتیبانی")
 async def support(message: Message):
     await message.answer("پیام خودتون رو همینجا بفرستید، به زودی پاسخ داده می‌شه.")
+
+
+@router.message(F.reply_to_message, F.photo | F.document)
+async def handle_receipt(message: Message):
+    """
+    وقتی کاربر روی پیامِ فاکتور Reply می‌کنه و عکس/فایل رسید رو می‌فرسته، این هندلر
+    سفارش(های) مرتبط رو پیدا می‌کنه، رسید رو به گروه/کانالِ همون کارت فوروارد می‌کنه
+    و وضعیت پرداخت رو paid می‌کنه.
+    اگه پیامِ ریپلای‌شده به هیچ فاکتوری مرتبط نباشه، این هندلر کاری نمی‌کنه (سکوت می‌کنه)
+    تا مزاحم بقیه‌ی استفاده‌های عادی از ریپلای در پیوی نشه.
+    """
+    orders = await order_service.find_invoiced_orders_by_message(
+        message.from_user.id, message.reply_to_message.message_id
+    )
+    if not orders:
+        return
+
+    from services import card_service
+
+    card = await card_service.get_card(orders[0].card_id)
+    if card is None:
+        await message.answer("⚠️ کارتِ این فاکتور دیگه در دسترس نیست، لطفاً با پشتیبانی تماس بگیرید.")
+        return
+
+    product_titles = []
+    for o in orders:
+        product = await product_service.get_product(o.product_id)
+        if product:
+            product_titles.append(product.title)
+
+    who = f"@{message.from_user.username}" if message.from_user.username else message.from_user.full_name
+    caption = (
+        "🧾 رسید پرداخت جدید\n"
+        f"👤 {who} — {message.from_user.id}\n"
+        f"📦 محصولات: {', '.join(product_titles) if product_titles else '-'}\n"
+        f"🔢 شماره سفارش‌ها: {', '.join('#' + str(o.id) for o in orders)}\n"
+        f"💳 کارت: {card.title} ({card.card_number})"
+    )
+
+    try:
+        await message.forward(card.chat_id)
+        await message.bot.send_message(card.chat_id, caption)
+    except Exception:
+        await message.answer(
+            "⚠️ مشکلی در ارسال رسید پیش اومد. لطفاً دوباره امتحان کنید یا با پشتیبانی تماس بگیرید."
+        )
+        return
+
+    await order_service.mark_orders_paid([o.id for o in orders])
+    await message.answer("✅ رسیدتون دریافت شد و برای بررسی ارسال شد. ممنون از خریدتون 🌸")

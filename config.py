@@ -12,3 +12,6 @@ ADMIN_IDS = [int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()]
 GROUP_ID = int(os.getenv("GROUP_ID", "0"))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///shop.db")
+
+# آیدی کانالی که بعد از تایید سفارش‌ها توسط ادمین، پست عکس محصول + لیست تاییدشده‌ها توش می‌ره
+CONFIRM_CHANNEL_ID = int(os.getenv("CONFIRM_CHANNEL_ID", "0"))

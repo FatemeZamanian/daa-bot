@@ -39,13 +39,13 @@ def confirm_product_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def edit_products_keyboard(products) -> InlineKeyboardMarkup:
+def edit_products_keyboard(products, *, callback_prefix: str = "edit_product") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
                     text=f"#{p.id} {p.title}",
-                    callback_data=f"edit_product:{p.id}",
+                    callback_data=f"{callback_prefix}:{p.id}",
                 )
             ]
             for p in products

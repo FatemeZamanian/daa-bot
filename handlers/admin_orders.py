@@ -18,6 +18,11 @@ class ConfirmOrders(StatesGroup):
     selecting = State()
 
 
+class InvoiceByUsername(StatesGroup):
+    pick_product = State()
+    usernames = State()
+
+
 def _order_text(order, product_title: str) -> str:
     variant = " / ".join(x for x in [order.color, order.size] if x)
     variant_text = f" ({variant})" if variant else ""
@@ -348,3 +353,94 @@ async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
 
     await callback.message.edit_text("\n\n".join(lines))
     await callback.answer()
+
+
+# ==================== ارسال فاکتور با لیست یوزرنیم ====================
+
+@router.message(F.text == "🧾 ارسال فاکتور با یوزرنیم")
+async def invoice_by_username_start(message: Message, state: FSMContext):
+    from keyboards.products import edit_products_keyboard
+
+    products = await product_service.get_all_products()
+    if not products:
+        await message.answer("هنوز هیچ محصولی ثبت نشده است.")
+        return
+
+    await state.clear()
+    await state.set_state(InvoiceByUsername.pick_product)
+    await message.answer(
+        "برای کدوم محصول می‌خوای فاکتور بفرستی؟\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)",
+        reply_markup=edit_products_keyboard(products, callback_prefix="invoice_product"),
+    )
+
+
+@router.callback_query(InvoiceByUsername.pick_product, F.data.startswith("invoice_product:"))
+async def invoice_by_username_pick_product(callback: CallbackQuery, state: FSMContext):
+    product_id = int(callback.data.split(":")[1])
+    product = await product_service.get_product(product_id)
+    if product is None:
+        await callback.answer("محصول پیدا نشد.", show_alert=True)
+        return
+
+    await state.update_data(product_id=product_id)
+    await state.set_state(InvoiceByUsername.usernames)
+    await callback.message.edit_text(f"📦 محصول انتخاب‌شده: {product.title}")
+    await callback.message.answer(
+        "حالا یوزرنیم افرادی که می‌خوای براشون فاکتور بفرستی رو بفرست؛ هر کدوم تو یک خط جدا "
+        "(با @ یا بدون @ فرقی نداره). مثال:\n\nali_shop\n@sara_1234\nreza99"
+    )
+    await callback.answer()
+
+
+@router.message(InvoiceByUsername.usernames)
+async def invoice_by_username_send(message: Message, state: FSMContext):
+    data = await state.get_data()
+    product_id = data["product_id"]
+
+    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
+    usernames = [u for u in raw_lines if u]
+    if not usernames:
+        await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
+        return
+
+    wanted = {u.lower() for u in usernames}
+
+    pending = await order_service.get_pending_orders()
+    matched_order_ids = []
+    matched_usernames = set()
+    for o in pending:
+        if o.product_id != product_id:
+            continue
+        if o.username and o.username.lower() in wanted:
+            matched_order_ids.append(o.id)
+            matched_usernames.add(o.username.lower())
+
+    not_found = [u for u in usernames if u.lower() not in matched_usernames]
+
+    await state.clear()
+
+    if not matched_order_ids:
+        await message.answer(
+            "هیچ سفارشِ در-انتظاری برای این محصول با این یوزرنیم‌ها پیدا نشد.\n"
+            "(شاید قبلاً تایید شده باشن، یا یوزرنیم اشتباه باشه.)"
+        )
+        return
+
+    result = await order_service.confirm_orders_and_invoice(matched_order_ids, message.bot)
+
+    lines = []
+    if result["invoiced"]:
+        lines.append(f"✅ فاکتور برای {len(result['invoiced'])} سفارش ارسال شد.")
+    if not_found:
+        lines.append(
+            f"⚠️ {len(not_found)} یوزرنیم سفارشِ در-انتظاری برای این محصول نداشتن: "
+            + ", ".join(f"@{u}" for u in not_found)
+        )
+    if result["skipped_no_card"]:
+        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_card"])
+        lines.append(f"⚠️ این محصول هنوز کارتی نداره، سفارش‌های {ids} رد شدن.")
+    if result["failed_dm"]:
+        total_failed = sum(len(orders) for _, orders in result["failed_dm"])
+        lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} سفارش شکست خورد.")
+
+    await message.answer("\n\n".join(lines))

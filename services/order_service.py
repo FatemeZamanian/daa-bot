@@ -5,6 +5,25 @@ from models.order import Order
 from models.product import Product
 from models.payment_card import PaymentCard
 
+# مراحل چرخه‌ی سفارش (ستون stage روی مدل Order)
+STAGE_SELECTED = 1        # انتخاب توسط کاربر
+STAGE_ADMIN_CONFIRMED = 2  # تایید توسط ادمین (گذرا - در همون لحظه به مرحله ۳ می‌رسه)
+STAGE_INVOICE_SENT = 3    # فاکتور ارسال/دریافت شده
+STAGE_RECEIPT_SENT = 4    # رسید ارسال شده
+STAGE_FREIGHT_RECEIVED = 5  # باربری رسید رو دریافت کرده (بعداً پیاده‌سازی میشه)
+STAGE_FREIGHT_PAID = 6      # باربری پرداخت شده (بعداً پیاده‌سازی میشه)
+STAGE_SHIPPED = 7           # بسته ارسال شده (بعداً پیاده‌سازی میشه)
+
+STAGE_LABELS = {
+    STAGE_SELECTED: "1️⃣ انتخاب توسط کاربر",
+    STAGE_ADMIN_CONFIRMED: "2️⃣ تایید توسط ادمین",
+    STAGE_INVOICE_SENT: "3️⃣ فاکتور ارسال شده - منتظر رسید",
+    STAGE_RECEIPT_SENT: "4️⃣ رسید ارسال شده",
+    STAGE_FREIGHT_RECEIVED: "5️⃣ باربری رسید رو دریافت کرده",
+    STAGE_FREIGHT_PAID: "6️⃣ باربری پرداخت شده",
+    STAGE_SHIPPED: "7️⃣ بسته ارسال شده",
+}
+
 
 async def is_sold_out(product_id: int) -> bool:
     """آیا ظرفیت سفارش‌های فعال محصول پر شده است؟"""
@@ -180,7 +199,7 @@ async def get_pending_orders() -> list[Order]:
     async with async_session() as session:
         result = await session.execute(
             select(Order)
-            .where(Order.status == "active", Order.payment_status == "unpaid")
+            .where(Order.status == "active", Order.stage == STAGE_SELECTED)
             .order_by(Order.product_id, Order.id)
         )
         return list(result.scalars().all())
@@ -205,7 +224,7 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
         orders: list[Order] = []
         for order_id in order_ids:
             order = await session.get(Order, order_id)
-            if order is None or order.status != "active" or order.payment_status != "unpaid":
+            if order is None or order.status != "active" or order.stage != STAGE_SELECTED:
                 continue
             orders.append(order)
 
@@ -259,7 +278,8 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
 
             for i in items:
                 o = i["order"]
-                o.payment_status = "invoiced"
+                o.payment_status = "invoiced"  # نگه‌داشته‌شده برای سازگاری قدیمی، دیگه فعالانه چک نمیشه
+                o.stage = STAGE_INVOICE_SENT
                 o.card_id = card_id
                 o.invoice_message_id = sent.message_id
                 invoiced.append(o)
@@ -325,7 +345,7 @@ async def find_invoiced_orders_by_message(user_id: int, invoice_message_id: int)
             select(Order).where(
                 Order.user_id == user_id,
                 Order.invoice_message_id == invoice_message_id,
-                Order.payment_status == "invoiced",
+                Order.stage == STAGE_INVOICE_SENT,
             )
         )
         return list(result.scalars().all())
@@ -339,6 +359,7 @@ async def mark_orders_paid(order_ids: list[int]) -> list[Order]:
             if order is None:
                 continue
             order.payment_status = "paid"
+            order.stage = STAGE_RECEIPT_SENT
             updated.append(order)
         await session.commit()
         for o in updated:

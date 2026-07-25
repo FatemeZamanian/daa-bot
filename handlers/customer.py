@@ -159,14 +159,9 @@ async def my_orders(message: Message):
         variant = " / ".join(x for x in [o.color, o.size] if x)
         variant_text = f" ({variant})" if variant else ""
         status = "❌ لغوشده توسط ادمین" if o.status == "cancelled" else "✅ فعال"
-        payment_labels = {
-            "unpaid": "⏳ در انتظار تایید ادمین",
-            "invoiced": "🧾 فاکتور ارسال‌شده - منتظر رسید",
-            "paid": "💳 پرداخت تاییدشده",
-        }
-        payment_status = payment_labels.get(o.payment_status, "")
+        stage_label = order_service.STAGE_LABELS.get(o.stage, "")
         created = o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "-"
-        blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {payment_status} | {created}")
+        blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {stage_label} | {created}")
 
     await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))
 

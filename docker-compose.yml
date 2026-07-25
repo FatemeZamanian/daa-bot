@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: shopdb
+      POSTGRES_USER: botuser
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # عمداً پورتی به هاست publish نمیشه؛ فقط داخل شبکه‌ی داکر توسط سرویس bot در دسترسه
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U botuser -d shopdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bot:
+    build: .
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # این مقدار همیشه override میشه تا بات به سرویس db داخل داکر وصل بشه،
+      # صرف‌نظر از هرچی که تو .env برای DATABASE_URL نوشته شده
+      DATABASE_URL: postgresql+asyncpg://botuser:${POSTGRES_PASSWORD}@db:5432/shopdb
+
+volumes:
+  pgdata:

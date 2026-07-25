@@ -6,6 +6,7 @@ def admin_main_menu() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="➕ افزودن محصول"), KeyboardButton(text="✏️ ویرایش محصول")],
         [KeyboardButton(text="📦 لیست محصولات")],
         [KeyboardButton(text="🧾 سفارش‌ها"), KeyboardButton(text="💳 تایید و صدور فاکتور")],
+        [KeyboardButton(text="🧾 ارسال فاکتور با یوزرنیم")],
         [KeyboardButton(text="💳 کارت‌ها"), KeyboardButton(text="➕ افزودن کارت")],
         [KeyboardButton(text="💱 نرخ ارز")],
     ]

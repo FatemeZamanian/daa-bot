@@ -21,7 +21,13 @@ class Order(Base):
     status = Column(String(20), nullable=False, default="active")
 
     # unpaid (تازه ثبت‌شده) | invoiced (ادمین تایید کرده و فاکتور ارسال شده) | paid (رسید دریافت شده)
+    # این ستون به نفع «stage» زیر نگه داشته شده ولی دیگه فعالانه استفاده نمیشه
     payment_status = Column(String(20), nullable=False, default="unpaid")
+
+    # مرحله‌ی سفارش در چرخه‌ی کامل:
+    # 1=انتخاب توسط کاربر | 2=تایید توسط ادمین | 3=فاکتور ارسال شده | 4=رسید ارسال شده
+    # 5=باربری دریافت رسید | 6=باربری پرداخت شده | 7=بسته ارسال شده  (۵ تا ۷ فعلاً استفاده نمیشن)
+    stage = Column(Integer, nullable=False, default=1)
     # کارتی که فاکتور این سفارش باهاش صادر شده (موقع تایید ادمین ثبت میشه)
     card_id = Column(Integer, ForeignKey("payment_cards.id"), nullable=True)
     # آیدی پیامِ فاکتور که در پیوی کاربر ارسال شده - برای تشخیص رسید از روی ریپلای

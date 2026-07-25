@@ -77,6 +77,9 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoice_message_id INTEGER"
         )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS stage INTEGER NOT NULL DEFAULT 1"
+        )
         return
 
     if engine.dialect.name != "sqlite":
@@ -92,3 +95,5 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN card_id INTEGER")
     if "invoice_message_id" not in columns:
         await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN invoice_message_id INTEGER")
+    if "stage" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN stage INTEGER NOT NULL DEFAULT 1")

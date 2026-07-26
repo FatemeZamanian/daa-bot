@@ -34,9 +34,16 @@ class MiscInvoice(StatesGroup):
 def _order_text(order, product_title: str) -> str:
     variant = " / ".join(x for x in [order.color, order.size] if x)
     variant_text = f" ({variant})" if variant else ""
-    name = f"@{order.username}" if order.username else (order.full_name or str(order.user_id))
+    name = f"@{order.username}" if order.username else (order.full_name or "کاربر ناشناس")
     created = order.created_at.strftime("%Y-%m-%d %H:%M") if order.created_at else "-"
-    return f"🧾 سفارش #{order.id}\n📦 {product_title}{variant_text}\n👤 {name} — {order.user_id}\n🕒 {created}"
+    return f"🧾 سفارش\n📦 {product_title}{variant_text}\n👤 {name}\n🕒 {created}"
+
+
+def _order_ref(order) -> str:
+    """معرفیِ یک سفارش بدون آیدی عددی - برای گزارش‌های ادمین (مثل لیست سفارش‌های ردشده)."""
+    name = f"@{order.username}" if order.username else (order.full_name or "کاربر ناشناس")
+    variant = " / ".join(x for x in [order.color, order.size] if x)
+    return f"{name} ({variant})" if variant else name
 
 
 def _actions_keyboard(order_id: int, *, can_edit: bool) -> InlineKeyboardMarkup:
@@ -261,14 +268,14 @@ async def _render_pending(orders: list, selected: set[int]) -> tuple[str, Inline
         title = product.title if product else "(محصول حذف‌شده)"
         rows.append([InlineKeyboardButton(text=f"📦 {title}", callback_data="noop")])
         for o in prod_orders:
-            name = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
+            name = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
             variant = " / ".join(x for x in [o.color, o.size] if x)
             variant_text = f" ({variant})" if variant else ""
             mark = "✅" if o.id in selected else "⬜"
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=f"{mark} #{o.id} {name}{variant_text}",
+                        text=f"{mark} {name}{variant_text}",
                         callback_data=f"pconf_toggle:{o.id}",
                     )
                 ]
@@ -277,11 +284,15 @@ async def _render_pending(orders: list, selected: set[int]) -> tuple[str, Inline
     rows.append(
         [InlineKeyboardButton(text=f"✅ تایید انتخاب‌شده‌ها ({len(selected)})", callback_data="pconf_go")]
     )
-    rows.append([InlineKeyboardButton(text="❌ انصراف", callback_data="pconf_cancel")])
+    rows.append(
+        [InlineKeyboardButton(text=f"❌ رد کردن انتخاب‌شده‌ها ({len(selected)})", callback_data="pconf_reject")]
+    )
+    rows.append([InlineKeyboardButton(text="↩️ انصراف", callback_data="pconf_cancel")])
 
     text = (
-        f"🧾 {len(orders)} سفارش در انتظار تایید.\n"
-        "روی هر سفارش بزن تا انتخاب/لغوِ انتخاب بشه، بعد «تایید انتخاب‌شده‌ها» رو بزن.\n\n"
+        f"🧾 {len(orders)} سفارش در انتظار تایید (فقط محصولاتی که مهلت/ظرفیتشون تموم شده).\n"
+        "روی هر سفارش بزن تا انتخاب/لغوِ انتخاب بشه.\n\n"
+        "✅ تایید = فاکتور صادر میشه | ❌ رد کردن = سفارش کاملاً حذف میشه\n\n"
         "توجه: سفارش‌های یک کاربر که به یک کارت مربوطن، یکجا و با مبلغ جمع‌شده فاکتور می‌شن."
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
@@ -330,6 +341,20 @@ async def cancel_pending_selection(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
+@router.callback_query(ConfirmOrders.selecting, F.data == "pconf_reject")
+async def reject_pending_selection(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    selected = list(set(data.get("selected", [])))
+    if not selected:
+        await callback.answer("هیچ سفارشی انتخاب نشده.", show_alert=True)
+        return
+
+    deleted_count = await order_service.delete_orders(selected)
+    await state.clear()
+    await callback.message.edit_text(f"❌ {deleted_count} سفارش کاملاً حذف شد.")
+    await callback.answer()
+
+
 @router.callback_query(ConfirmOrders.selecting, F.data == "pconf_go")
 async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
     data = await state.get_data()
@@ -345,19 +370,19 @@ async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
     if result["invoiced"]:
         lines.append(f"✅ فاکتور برای {len(result['invoiced'])} سفارش با موفقیت ارسال شد.")
     if result["skipped_no_card"]:
-        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_card"])
+        ids = ", ".join(_order_ref(o) for o in result["skipped_no_card"])
         lines.append(
             f"⚠️ {len(result['skipped_no_card'])} سفارش رد شد چون محصولشون هنوز کارتی نداره: {ids}\n"
             "از «ویرایش محصول» یک کارت براشون تنظیم کن و دوباره امتحان کن."
         )
     if result["skipped_no_rate"]:
-        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_rate"])
+        ids = ", ".join(_order_ref(o) for o in result["skipped_no_rate"])
         lines.append(
             f"⚠️ {len(result['skipped_no_rate'])} سفارش رد شد چون نرخ ارزِ واحد پولشون هنوز ثبت نشده: {ids}\n"
             "از «💱 نرخ ارز» اول نرخ رو ثبت کن و دوباره امتحان کن."
         )
     if result["skipped_no_profile"]:
-        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_profile"])
+        ids = ", ".join(_order_ref(o) for o in result["skipped_no_profile"])
         lines.append(
             f"⚠️ {len(result['skipped_no_profile'])} سفارش رد شد چون کاربرشون هنوز اطلاعاتشو کامل نکرده: {ids}\n"
             "براشون یادآوری فرستاده شد؛ بعد از اینکه کامل کردن، دوباره از همینجا تایید کن."
@@ -457,13 +482,13 @@ async def invoice_by_username_send(message: Message, state: FSMContext):
             + ", ".join(f"@{u}" for u in not_found)
         )
     if result["skipped_no_card"]:
-        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_card"])
+        ids = ", ".join(_order_ref(o) for o in result["skipped_no_card"])
         lines.append(f"⚠️ این محصول هنوز کارتی نداره، سفارش‌های {ids} رد شدن.")
     if result["skipped_no_profile"]:
-        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_profile"])
+        ids = ", ".join(_order_ref(o) for o in result["skipped_no_profile"])
         lines.append(f"⚠️ کاربر این سفارش‌ها هنوز اطلاعاتشو کامل نکرده، رد شدن: {ids}")
     if result["skipped_no_rate"]:
-        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_rate"])
+        ids = ", ".join(_order_ref(o) for o in result["skipped_no_rate"])
         lines.append(f"⚠️ نرخ ارزِ این محصول ثبت نشده، سفارش‌های {ids} رد شدن.")
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
@@ -581,6 +606,7 @@ async def misc_invoice_usernames(message: Message, state: FSMContext):
         max_orders=None,
         images=[data["image"]],
         card_id=data["card_id"],
+        is_misc=True,
     )
 
     order_ids = []

@@ -134,7 +134,7 @@ async def show_products(message: Message):
 
     for product in products:
         images = product_service.get_images(product)
-        caption = product_service.build_caption(product)
+        caption = await product_service.build_caption(product)
 
         if images:
             if len(images) == 1:
@@ -171,7 +171,7 @@ async def my_orders(message: Message):
         status = "❌ لغوشده توسط ادمین" if o.status == "cancelled" else "✅ فعال"
         stage_label = order_service.STAGE_LABELS.get(o.stage, "")
         created = o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "-"
-        blocks.append(f"#{o.id} — {title}{variant_text}\n{status} | {stage_label} | {created}")
+        blocks.append(f"{title}{variant_text}\n{status} | {stage_label} | {created}")
 
     await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))
 
@@ -218,9 +218,8 @@ async def handle_receipt(message: Message):
     who = f"@{message.from_user.username}" if message.from_user.username else message.from_user.full_name
     caption = (
         "🧾 رسید پرداخت جدید\n"
-        f"👤 {who} — {message.from_user.id}\n"
-        f"📦 محصولات: {', '.join(product_titles) if product_titles else '-'}\n"
-        f"🔢 شماره سفارش‌ها: {', '.join('#' + str(o.id) for o in orders)}"
+        f"👤 {who}\n"
+        f"📦 محصولات: {', '.join(product_titles) if product_titles else '-'}"
     )
 
     try:

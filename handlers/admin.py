@@ -52,7 +52,7 @@ async def list_products(message: Message):
 
     lines = []
     for p in products:
-        line = f"#{p.id} - {p.title} - {p.price:,.0f} {p.currency}"
+        line = f"{p.title} - {p.price:,.0f} {p.currency}"
         if p.expires_at:
             line += f" | مهلت تا {p.expires_at.strftime('%Y-%m-%d %H:%M')}"
         lines.append(line)

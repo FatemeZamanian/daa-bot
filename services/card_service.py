@@ -51,7 +51,7 @@ async def set_card_active(card_id: int, is_active: bool) -> PaymentCard | None:
 def format_card(card: PaymentCard) -> str:
     status = "🟢 فعال" if card.is_active else "🔴 غیرفعال"
     lines = [
-        f"💳 #{card.id} - {card.title} ({status})",
+        f"💳 {card.title} ({status})",
         f"شماره کارت: {card.card_number}",
     ]
     if card.holder_name:

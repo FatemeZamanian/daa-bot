@@ -67,7 +67,9 @@ async def create_order(
 ) -> tuple[Order | None, str]:
     """
     یک سفارش جدید ثبت می‌کند.
-    وضعیت خروجی یکی از created، duplicate، sold_out یا expired است.
+    وضعیت خروجی یکی از created، sold_out یا expired است.
+    کاربر می‌تونه از هر محصولی (حتی با رنگ/سایز یکسان) چندین بار سفارش ثبت کنه؛
+    محدودیتی جز ظرفیت کلی محصول (max_orders) وجود نداره.
     """
     async with async_session() as session:
         product = await session.get(Product, product_id)
@@ -86,18 +88,6 @@ async def create_order(
         )
         if product.max_orders is not None and active_orders_count >= product.max_orders:
             return None, "sold_out"
-
-        existing = await session.execute(
-            select(Order).where(
-                Order.product_id == product_id,
-                Order.user_id == user_id,
-                Order.color == color,
-                Order.size == size,
-                Order.status == "active",
-            )
-        )
-        if existing.scalar_one_or_none():
-            return None, "duplicate"
 
         order = Order(
             product_id=product_id,
@@ -200,14 +190,40 @@ async def get_pending_orders() -> list[Order]:
     """
     سفارش‌های فعال و پرداخت‌نشده (هنوز ادمین تاییدشون نکرده) - برای صفحه‌ی
     چک‌باکسیِ تاییدِ ادمین.
+
+    فقط سفارش‌های محصولاتی نشون داده میشه که مهلت ثبتشون تموم شده یا ظرفیتشون
+    پر شده (یعنی دیگه سفارش جدیدی براشون نمیاد) - تا ادمین قبل از بسته شدنِ
+    کامل سفارش‌گیری، فاکتور صادر نکنه.
+    محصولات مخفیِ «کالای متفرقه» هم نشون داده نمیشن، چون خودشون در لحظه‌ی
+    ساخت تایید و فاکتور میشن.
     """
+    from services import product_service as _product_service
+
     async with async_session() as session:
         result = await session.execute(
             select(Order)
             .where(Order.status == "active", Order.stage == STAGE_SELECTED)
             .order_by(Order.product_id, Order.id)
         )
-        return list(result.scalars().all())
+        candidates = list(result.scalars().all())
+
+    pending: list[Order] = []
+    products_cache: dict[int, Product | None] = {}
+    for order in candidates:
+        if order.product_id not in products_cache:
+            products_cache[order.product_id] = await _product_service.get_product(order.product_id)
+        product = products_cache[order.product_id]
+
+        if product is None or product.is_misc:
+            continue
+
+        closed = _product_service.is_expired(product) or await is_sold_out(product.id)
+        if not closed:
+            continue
+
+        pending.append(order)
+
+    return pending
 
 
 async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
@@ -350,7 +366,7 @@ async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> N
 
             lines = [f"✅ <b>{product.title}</b> - سفارش‌های تاییدشده:", ""]
             for o in orders:
-                who = f"@{o.username}" if o.username else (o.full_name or f"آیدی عددی: {o.user_id}")
+                who = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
                 lines.append(f"• {who}")
             caption = "\n".join(lines)
 
@@ -383,6 +399,23 @@ async def find_invoiced_orders_by_message(user_id: int, invoice_message_id: int)
             )
         )
         return list(result.scalars().all())
+
+
+async def delete_orders(order_ids: list[int]) -> int:
+    """
+    سفارش‌های داده‌شده رو کاملاً از دیتابیس حذف می‌کنه (نه فقط لغو/cancelled).
+    برای دکمه‌ی «❌ رد کردن» تو لیست تاییدِ ادمین استفاده میشه.
+    """
+    async with async_session() as session:
+        deleted = 0
+        for order_id in order_ids:
+            order = await session.get(Order, order_id)
+            if order is None:
+                continue
+            await session.delete(order)
+            deleted += 1
+        await session.commit()
+        return deleted
 
 
 async def mark_orders_paid(order_ids: list[int]) -> list[Order]:

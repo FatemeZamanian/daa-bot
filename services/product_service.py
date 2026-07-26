@@ -68,6 +68,7 @@ async def create_product(
     colors: list[str] | None = None,
     sizes: list[str] | None = None,
     card_id: int | None = None,
+    is_misc: bool = False,
     scheduled_at: datetime | None = None,
     expires_at: datetime | None = None,
 ) -> Product:
@@ -82,6 +83,7 @@ async def create_product(
             colors=json.dumps(colors) if colors else None,
             sizes=json.dumps(sizes) if sizes else None,
             card_id=card_id,
+            is_misc=is_misc,
             scheduled_at=scheduled_at,
             expires_at=expires_at,
         )
@@ -118,8 +120,7 @@ async def update_product(product_id: int, **fields) -> Product | None:
 async def format_product_admin(product: Product) -> str:
     """خلاصه مشخصات محصول برای پنل ادمین."""
     lines = [
-        f"📦 محصول #{product.id}",
-        f"🛍 {product.title}",
+        f"📦 {product.title}",
     ]
     if product.description:
         lines.append(f"📄 {product.description}")
@@ -227,14 +228,24 @@ def is_expired(product: Product) -> bool:
     return now_local() >= expires
 
 
-def build_caption(product: Product, buyers: list[str] | None = None) -> str:
+async def build_caption(product: Product, buyers: list[str] | None = None) -> str:
     lines = [f"🛍 <b>{product.title}</b>", ""]
     if product.description:
         lines.append(product.description)
         lines.append("")
-    
+
     symbol = get_currency_symbol(product.currency)
-    lines.append(f"💰 قیمت: {product.price:,.0f} {symbol}")
+    price_line = f"💰 قیمت: {product.price:,.0f} {symbol}"
+
+    if product.currency != "تومان":
+        from services import rate_service
+
+        rate = await rate_service.get_rate(product.currency)
+        if rate is not None:
+            toman_price = product.price * rate
+            price_line += f" (تقریباً {toman_price:,.0f} تومان)"
+
+    lines.append(price_line)
 
     colors = get_colors(product)
     sizes = get_sizes(product)
@@ -268,7 +279,7 @@ async def build_caption_with_buyers(product: Product) -> str:
     orders = await order_service.get_active_orders_for_product(product.id)
     buyers = []
     for i, o in enumerate(orders, start=1):
-        handle = f"@{o.username}" if o.username else (o.full_name or str(o.user_id))
+        handle = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
         options = []
         if o.color:
             options.append(o.color)
@@ -277,7 +288,7 @@ async def build_caption_with_buyers(product: Product) -> str:
         if options:
             handle += f" — {' / '.join(options)}"
         buyers.append(f"{i}. {handle}")
-    return build_caption(product, buyers)
+    return await build_caption(product, buyers)
 
 def order_keyboard_for_product(product: Product):
     """کیبورد سفارش؛ اگر مهلت گذشته باشد None برمی‌گرداند تا دکمه‌ها حذف شوند."""
@@ -292,7 +303,7 @@ async def post_to_group(bot: Bot, product: Product):
     from config import GROUP_ID
 
     images = get_images(product)
-    caption = build_caption(product)
+    caption = await build_caption(product)
     keyboard = order_keyboard_for_product(product)
 
     if images:

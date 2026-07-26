@@ -17,6 +17,10 @@ class Product(Base):
     max_orders = Column(Integer, nullable=True)
     # کارتی که واریزی سفارش‌های این محصول باید بهش انجام بشه
     card_id = Column(Integer, ForeignKey("payment_cards.id"), nullable=True)
+    # محصولات مخفیِ کالای متفرقه (ساخته‌شده توسط «فاکتور کالای متفرقه») که هیچ‌وقت
+    # تو گروه پست نمیشن و چون خودشون در لحظه‌ی ساخت تایید و فاکتور میشن، نباید تو
+    # لیست تایید عادیِ ادمین نشون داده بشن
+    is_misc = Column(Boolean, nullable=False, default=False)
 
     # لیست file_id عکس‌های تلگرام به صورت JSON
     images = Column(Text, nullable=True)

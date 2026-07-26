@@ -46,6 +46,9 @@ async def _ensure_products_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS card_id INTEGER"
         )
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS is_misc BOOLEAN NOT NULL DEFAULT FALSE"
+        )
         return
 
     if engine.dialect.name != "sqlite":
@@ -63,6 +66,10 @@ async def _ensure_products_columns(conn) -> None:
         await conn.exec_driver_sql("ALTER TABLE products ADD COLUMN expires_at DATETIME")
     if "card_id" not in columns:
         await conn.exec_driver_sql("ALTER TABLE products ADD COLUMN card_id INTEGER")
+    if "is_misc" not in columns:
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN is_misc BOOLEAN NOT NULL DEFAULT 0"
+        )
 
 
 async def _ensure_orders_columns(conn) -> None:

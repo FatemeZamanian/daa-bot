@@ -8,7 +8,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    # عمداً پورتی به هاست publish نمیشه؛ فقط داخل شبکه‌ی داکر توسط سرویس bot در دسترسه
+    # فقط روی خودِ سرور (127.0.0.1) در دسترسه، نه از بیرون؛ برای اتصال از دیتاگریپ
+    # باید از SSH tunnel استفاده کنی (پورت به دنیای بیرون publish نمیشه)
+    ports:
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U botuser -d shopdb"]
       interval: 5s

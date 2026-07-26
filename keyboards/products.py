@@ -44,7 +44,7 @@ def edit_products_keyboard(products, *, callback_prefix: str = "edit_product") -
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=f"#{p.id} {p.title}",
+                    text=f"{p.title} — {p.price:,.0f} {p.currency}",
                     callback_data=f"{callback_prefix}:{p.id}",
                 )
             ]

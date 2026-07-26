@@ -1,9 +1,14 @@
+import logging
+
 from sqlalchemy import func, select
 
 from db import async_session
 from models.order import Order
 from models.product import Product
 from models.payment_card import PaymentCard
+from services import rate_service
+
+logger = logging.getLogger(__name__)
 
 # مراحل چرخه‌ی سفارش (ستون stage روی مدل Order)
 STAGE_SELECTED = 1        # انتخاب توسط کاربر
@@ -230,14 +235,37 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
 
         groups: dict[tuple[int, int], list[dict]] = {}
         skipped_no_card: list[Order] = []
+        skipped_no_rate: list[Order] = []
+        skipped_no_profile: list[Order] = []
+
+        from services import user_service
 
         for order in orders:
+            if not await user_service.is_profile_completed(order.user_id):
+                skipped_no_profile.append(order)
+                # اگه کاربر همین الان وسط تکمیل اطلاعاته این چیزی عوض نمی‌کنه،
+                # وگرنه یادآوری می‌فرستیم که اطلاعاتش رو کامل کنه
+                from handlers.customer import start_profile_collection
+
+                await start_profile_collection(bot, order.user_id)
+                continue
+
             product = await session.get(Product, order.product_id)
             if product is None or not product.card_id:
                 skipped_no_card.append(order)
                 continue
+
+            if product.currency == "تومان":
+                toman_price = product.price
+            else:
+                rate = await rate_service.get_rate(product.currency)
+                if rate is None:
+                    skipped_no_rate.append(order)
+                    continue
+                toman_price = product.price * rate
+
             key = (order.user_id, product.card_id)
-            groups.setdefault(key, []).append({"order": order, "product": product})
+            groups.setdefault(key, []).append({"order": order, "product": product, "toman_price": toman_price})
 
         invoiced: list[Order] = []
         failed_dm: list[tuple[int, list]] = []
@@ -248,17 +276,14 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
                 skipped_no_card.extend(i["order"] for i in items)
                 continue
 
-            total = sum(i["product"].price for i in items)
-            currency = items[0]["product"].currency
+            total = sum(i["toman_price"] for i in items)
 
             lines = ["🧾 <b>فاکتور خرید</b>", ""]
             for i in items:
-                lines.append(
-                    f"• {i['product'].title} — {i['product'].price:,.0f} {i['product'].currency}"
-                )
+                lines.append(f"• {i['product'].title} — {i['toman_price']:,.0f} تومان")
             lines += [
                 "",
-                f"💰 مبلغ قابل پرداخت: {total:,.0f} {currency}",
+                f"💰 مبلغ قابل پرداخت: {total:,.0f} تومان",
                 "",
                 f"💳 شماره کارت: <code>{card.card_number}</code>",
             ]
@@ -292,6 +317,8 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
     return {
         "invoiced": invoiced,
         "skipped_no_card": skipped_no_card,
+        "skipped_no_rate": skipped_no_rate,
+        "skipped_no_profile": skipped_no_profile,
         "failed_dm": failed_dm,
     }
 
@@ -306,6 +333,9 @@ async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> N
     from config import CONFIRM_CHANNEL_ID
 
     if not CONFIRM_CHANNEL_ID:
+        logger.warning(
+            "CONFIRM_CHANNEL_ID تنظیم نشده (یا صفره)؛ پست تاییدی برای هیچ محصولی ارسال نمیشه."
+        )
         return
 
     by_product: dict[int, list[Order]] = {}
@@ -335,7 +365,11 @@ async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> N
                 else:
                     await bot.send_message(CONFIRM_CHANNEL_ID, caption, parse_mode="HTML")
             except Exception:
-                pass
+                logger.exception(
+                    "ارسال پست تاییدی به CONFIRM_CHANNEL_ID=%s برای محصول #%s شکست خورد",
+                    CONFIRM_CHANNEL_ID,
+                    product_id,
+                )
 
 
 async def find_invoiced_orders_by_message(user_id: int, invoice_message_id: int) -> list[Order]:

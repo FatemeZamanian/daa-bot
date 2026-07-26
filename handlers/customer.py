@@ -1,9 +1,13 @@
+import logging
+
 from aiogram import Router, F
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import Message, ReplyKeyboardRemove
 
 from keyboards.customer import customer_main_menu
 from services import order_service, product_service, rate_service, user_service
+
+logger = logging.getLogger(__name__)
 
 router = Router()
 # هیچ‌کدوم از این هندلرها نباید توی گروه فعال بشن - این ربات فقط توی پیوی با کاربر صحبت می‌کنه
@@ -17,16 +21,22 @@ _pending_profile: dict[int, dict] = {}
 
 async def start_profile_collection(bot, user_id: int) -> bool:
     """
-    بعد از اولین سفارشِ موفق یک کاربر صدا زده میشه تا اطلاعاتش رو در پیوی بگیریم.
+    بعد از هر سفارشِ کاربری که هنوز پروفایلش کامل نشده صدا زده میشه تا اطلاعاتش رو در پیوی بگیریم.
     اگه پیام با موفقیت ارسال بشه True برمی‌گردونه، وگرنه (مثلا کاربر ربات رو استارت نزده) False.
     در طول این مرحله منوی اصلی (محصولات/سفارش‌ها/…) مخفی می‌مونه.
+
+    اگه کاربر همین الان وسط جواب دادن به این سوالاته (مثلا قبل از تموم کردن، یه سفارش
+    دیگه هم ثبت کرده)، دوباره از اول شروع نمی‌کنیم و پیشرفتش رو پاک نمی‌کنیم.
     """
+    if user_id in _pending_profile:
+        return True
+
     _pending_profile[user_id] = {"step": "full_name", "data": {}, "mode": "collect"}
     try:
         await bot.send_message(
             user_id,
             "سلام 🌸 ممنون بابت خریدتون!\n"
-            "چون این خرید اولتونه، برای تکمیل سفارش چند تا اطلاعات لازم داریم.\n\n"
+            "برای تکمیل سفارش چند تا اطلاعات لازم داریم.\n\n"
             "لطفاً <b>نام و نام‌خانوادگی</b> رو بفرستید:",
             parse_mode="HTML",
             reply_markup=ReplyKeyboardRemove(),
@@ -210,14 +220,18 @@ async def handle_receipt(message: Message):
         "🧾 رسید پرداخت جدید\n"
         f"👤 {who} — {message.from_user.id}\n"
         f"📦 محصولات: {', '.join(product_titles) if product_titles else '-'}\n"
-        f"🔢 شماره سفارش‌ها: {', '.join('#' + str(o.id) for o in orders)}\n"
-        f"💳 کارت: {card.title} ({card.card_number})"
+        f"🔢 شماره سفارش‌ها: {', '.join('#' + str(o.id) for o in orders)}"
     )
 
     try:
         await message.forward(card.chat_id)
         await message.bot.send_message(card.chat_id, caption)
     except Exception:
+        logger.exception(
+            "فوروارد رسید به گروه کارت (chat_id=%s, card=%s) شکست خورد",
+            card.chat_id,
+            card.title,
+        )
         await message.answer(
             "⚠️ مشکلی در ارسال رسید پیش اومد. لطفاً دوباره امتحان کنید یا با پشتیبانی تماس بگیرید."
         )

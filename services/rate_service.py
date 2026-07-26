@@ -36,6 +36,15 @@ async def get_all_rates() -> list[ExchangeRate]:
         return list(result.scalars().all())
 
 
+async def get_rate(currency: str) -> float | None:
+    async with async_session() as session:
+        result = await session.execute(
+            select(ExchangeRate).where(ExchangeRate.currency == currency)
+        )
+        row = result.scalar_one_or_none()
+        return row.rate_to_toman if row else None
+
+
 def format_rates_message(rates: list[ExchangeRate]) -> str:
     if not rates:
         return "هنوز هیچ نرخی ثبت نشده است."

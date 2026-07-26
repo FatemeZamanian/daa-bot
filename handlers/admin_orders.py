@@ -23,6 +23,14 @@ class InvoiceByUsername(StatesGroup):
     usernames = State()
 
 
+class MiscInvoice(StatesGroup):
+    photo = State()
+    title = State()
+    price = State()
+    card = State()
+    usernames = State()
+
+
 def _order_text(order, product_title: str) -> str:
     variant = " / ".join(x for x in [order.color, order.size] if x)
     variant_text = f" ({variant})" if variant else ""
@@ -342,6 +350,18 @@ async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
             f"⚠️ {len(result['skipped_no_card'])} سفارش رد شد چون محصولشون هنوز کارتی نداره: {ids}\n"
             "از «ویرایش محصول» یک کارت براشون تنظیم کن و دوباره امتحان کن."
         )
+    if result["skipped_no_rate"]:
+        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_rate"])
+        lines.append(
+            f"⚠️ {len(result['skipped_no_rate'])} سفارش رد شد چون نرخ ارزِ واحد پولشون هنوز ثبت نشده: {ids}\n"
+            "از «💱 نرخ ارز» اول نرخ رو ثبت کن و دوباره امتحان کن."
+        )
+    if result["skipped_no_profile"]:
+        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_profile"])
+        lines.append(
+            f"⚠️ {len(result['skipped_no_profile'])} سفارش رد شد چون کاربرشون هنوز اطلاعاتشو کامل نکرده: {ids}\n"
+            "براشون یادآوری فرستاده شد؛ بعد از اینکه کامل کردن، دوباره از همینجا تایید کن."
+        )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
         lines.append(
@@ -439,8 +459,158 @@ async def invoice_by_username_send(message: Message, state: FSMContext):
     if result["skipped_no_card"]:
         ids = ", ".join(f"#{o.id}" for o in result["skipped_no_card"])
         lines.append(f"⚠️ این محصول هنوز کارتی نداره، سفارش‌های {ids} رد شدن.")
+    if result["skipped_no_profile"]:
+        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_profile"])
+        lines.append(f"⚠️ کاربر این سفارش‌ها هنوز اطلاعاتشو کامل نکرده، رد شدن: {ids}")
+    if result["skipped_no_rate"]:
+        ids = ", ".join(f"#{o.id}" for o in result["skipped_no_rate"])
+        lines.append(f"⚠️ نرخ ارزِ این محصول ثبت نشده، سفارش‌های {ids} رد شدن.")
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
         lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} سفارش شکست خورد.")
 
     await message.answer("\n\n".join(lines))
+
+
+# ==================== فاکتور کالای متفرقه (بدون محصول در کاتالوگ) ====================
+
+@router.message(F.text == "🧾 فاکتور کالای متفرقه")
+async def misc_invoice_start(message: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(MiscInvoice.photo)
+    await message.answer(
+        "یک عکس برای این کالای متفرقه بفرست.\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)"
+    )
+
+
+@router.message(MiscInvoice.photo, F.photo)
+async def misc_invoice_photo(message: Message, state: FSMContext):
+    file_id = message.photo[-1].file_id
+    await state.update_data(image=file_id)
+    await state.set_state(MiscInvoice.title)
+    await message.answer("عنوان کالا رو بفرست:")
+
+
+@router.message(MiscInvoice.photo)
+async def misc_invoice_photo_invalid(message: Message):
+    await message.answer("لطفاً یک عکس بفرست.")
+
+
+@router.message(MiscInvoice.title)
+async def misc_invoice_title(message: Message, state: FSMContext):
+    await state.update_data(title=message.text.strip())
+    await state.set_state(MiscInvoice.price)
+    await message.answer("مبلغ نهایی به تومان رو بفرست (فقط عدد، بدون کاما یا حروف):")
+
+
+@router.message(MiscInvoice.price)
+async def misc_invoice_price(message: Message, state: FSMContext):
+    text = message.text.strip().replace(",", "")
+    try:
+        price = float(text)
+    except ValueError:
+        await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
+        return
+
+    from services import card_service
+    from keyboards.cards import card_select_keyboard
+
+    cards = await card_service.get_active_cards()
+    if not cards:
+        await message.answer(
+            "هیچ کارت فعالی وجود نداره. اول از «➕ افزودن کارت» یکی بساز، بعد دوباره امتحان کن."
+        )
+        await state.clear()
+        return
+
+    await state.update_data(price=price)
+    await state.set_state(MiscInvoice.card)
+    await message.answer(
+        "واریزی این کالا به کدوم کارت انجام بشه؟",
+        reply_markup=card_select_keyboard(cards, callback_prefix="misc_invoice_card"),
+    )
+
+
+@router.callback_query(MiscInvoice.card, F.data.startswith("misc_invoice_card:"))
+async def misc_invoice_card(callback: CallbackQuery, state: FSMContext):
+    card_id = int(callback.data.split(":")[1])
+    await state.update_data(card_id=card_id)
+    await state.set_state(MiscInvoice.usernames)
+    await callback.message.edit_text("✅ کارت انتخاب شد.")
+    await callback.message.answer(
+        "حالا یوزرنیمِ افرادی که می‌خوای براشون فاکتور بفرستی رو بفرست؛ هر کدوم تو یک خط جدا "
+        "(با @ یا بدون @ فرقی نداره)."
+    )
+    await callback.answer()
+
+
+@router.message(MiscInvoice.usernames)
+async def misc_invoice_usernames(message: Message, state: FSMContext):
+    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
+    usernames = [u for u in raw_lines if u]
+    if not usernames:
+        await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
+        return
+
+    data = await state.get_data()
+    await state.clear()
+
+    from services import user_service
+
+    resolved: list[tuple[str, int, str | None]] = []  # (username, user_id, full_name)
+    not_found = []
+    for u in usernames:
+        bot_user = await user_service.find_by_username(u)
+        if bot_user is None:
+            not_found.append(u)
+        else:
+            resolved.append((bot_user.username or u, bot_user.user_id, bot_user.full_name))
+
+    if not resolved:
+        await message.answer(
+            "هیچ‌کدوم از این یوزرنیم‌ها تو کاربرای شناخته‌شده‌ی بات پیدا نشدن "
+            "(یعنی هنوز /start نزدن یا یوزرنیمشون اشتباهه)."
+        )
+        return
+
+    product = await product_service.create_product(
+        title=data["title"],
+        description=None,
+        price=data["price"],
+        currency="تومان",
+        max_orders=None,
+        images=[data["image"]],
+        card_id=data["card_id"],
+    )
+
+    order_ids = []
+    for username, user_id, full_name in resolved:
+        order, order_status = await order_service.create_order(
+            product_id=product.id,
+            user_id=user_id,
+            username=username,
+            full_name=full_name,
+        )
+        if order is not None:
+            order_ids.append(order.id)
+
+    result = await order_service.confirm_orders_and_invoice(order_ids, message.bot)
+
+    lines = []
+    if result["invoiced"]:
+        lines.append(f"✅ فاکتور برای {len(result['invoiced'])} نفر ارسال شد.")
+    if not_found:
+        lines.append(
+            f"⚠️ {len(not_found)} یوزرنیم پیدا نشد (احتمالاً /start نزدن): "
+            + ", ".join(f"@{u}" for u in not_found)
+        )
+    if result["skipped_no_profile"]:
+        lines.append(
+            f"⚠️ {len(result['skipped_no_profile'])} نفر هنوز اطلاعاتشونو کامل نکردن، "
+            "فاکتور براشون نرفت (یادآوری براشون فرستاده شد)."
+        )
+    if result["failed_dm"]:
+        total_failed = sum(len(orders) for _, orders in result["failed_dm"])
+        lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")
+
+    await message.answer("\n\n".join(lines) if lines else "هیچ فاکتوری ارسال نشد.")

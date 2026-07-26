@@ -80,6 +80,10 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS stage INTEGER NOT NULL DEFAULT 1"
         )
+        # آیدی‌های جدید تلگرام از محدوده‌ی int32 بزرگ‌تر شدن؛ ستون رو به bigint ارتقا می‌دیم
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ALTER COLUMN user_id TYPE BIGINT"
+        )
         return
 
     if engine.dialect.name != "sqlite":

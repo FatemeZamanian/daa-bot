@@ -3,6 +3,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand
 
 from config import BOT_TOKEN
 from db import init_db
@@ -31,6 +32,10 @@ async def main():
     dp.include_router(customer.router)
 
     await bot.delete_webhook(drop_pending_updates=True)
+
+    # این باعث میشه تلگرام دکمه‌ی شیشه‌ای «Start» رو زیر کادر تایپ نشون بده،
+    # و کاربرایی که هنوز /start نزدن راحت‌تر شروع کنن
+    await bot.set_my_commands([BotCommand(command="start", description="شروع کار با ربات")])
 
     # آیتم‌های زمان‌بندی‌شده‌ای که هنوز پست نشدن (مثلا به‌خاطر ری‌استارت ربات) رو دوباره در صف می‌ذاریم
     await scheduler.requeue_pending(bot)

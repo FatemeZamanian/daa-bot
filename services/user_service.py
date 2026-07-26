@@ -1,3 +1,5 @@
+from sqlalchemy import select
+
 from db import async_session
 from models.user import BotUser
 
@@ -5,6 +7,19 @@ from models.user import BotUser
 async def get_user(user_id: int) -> BotUser | None:
     async with async_session() as session:
         return await session.get(BotUser, user_id)
+
+
+async def find_by_username(username: str) -> BotUser | None:
+    """
+    پیدا کردن کاربر از روی یوزرنیم (بدون @، case-insensitive).
+    فقط بین کاربرایی که حداقل یک‌بار /start زدن جستجو می‌کنه.
+    """
+    username = username.lstrip("@")
+    async with async_session() as session:
+        result = await session.execute(
+            select(BotUser).where(BotUser.username.ilike(username))
+        )
+        return result.scalar_one_or_none()
 
 
 async def register_start(user_id: int, username: str | None, full_name: str | None) -> BotUser:

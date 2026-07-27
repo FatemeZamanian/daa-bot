@@ -311,8 +311,22 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
             ]
             text = "\n".join(lines)
 
+            photo_id = None
+            if len(items) == 1:
+                import json as _json
+
+                try:
+                    images = _json.loads(items[0]["product"].images) if items[0]["product"].images else []
+                except Exception:
+                    images = []
+                if images:
+                    photo_id = images[0]
+
             try:
-                sent = await bot.send_message(user_id, text, parse_mode="HTML")
+                if photo_id:
+                    sent = await bot.send_photo(user_id, photo_id, caption=text, parse_mode="HTML")
+                else:
+                    sent = await bot.send_message(user_id, text, parse_mode="HTML")
             except Exception:
                 failed_dm.append((user_id, [i["order"] for i in items]))
                 continue

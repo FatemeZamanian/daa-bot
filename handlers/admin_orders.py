@@ -31,6 +31,13 @@ class MiscInvoice(StatesGroup):
     usernames = State()
 
 
+class FreightInvoice(StatesGroup):
+    photo = State()
+    price = State()
+    card = State()
+    username = State()
+
+
 def _order_text(order, product_title: str) -> str:
     variant = " / ".join(x for x in [order.color, order.size] if x)
     variant_text = f" ({variant})" if variant else ""
@@ -640,3 +647,121 @@ async def misc_invoice_usernames(message: Message, state: FSMContext):
         lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")
 
     await message.answer("\n\n".join(lines) if lines else "هیچ فاکتوری ارسال نشد.")
+
+
+# ==================== ارسال باربری ====================
+
+@router.message(F.text == "🚛 ارسال باربری")
+async def freight_start(message: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(FreightInvoice.photo)
+    await message.answer(
+        "عکس ترازو (وزن بار) رو بفرست.\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)"
+    )
+
+
+@router.message(FreightInvoice.photo, F.photo)
+async def freight_photo(message: Message, state: FSMContext):
+    file_id = message.photo[-1].file_id
+    await state.update_data(image=file_id)
+    await state.set_state(FreightInvoice.price)
+    await message.answer("مبلغ باربری رو به تومان بفرست (فقط عدد):")
+
+
+@router.message(FreightInvoice.photo)
+async def freight_photo_invalid(message: Message):
+    await message.answer("لطفاً یک عکس بفرست.")
+
+
+@router.message(FreightInvoice.price)
+async def freight_price(message: Message, state: FSMContext):
+    text = message.text.strip().replace(",", "")
+    try:
+        price = float(text)
+    except ValueError:
+        await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
+        return
+
+    from services import card_service
+    from keyboards.cards import card_select_keyboard
+
+    cards = await card_service.get_active_cards()
+    if not cards:
+        await message.answer(
+            "هیچ کارت فعالی وجود نداره. اول از «➕ افزودن کارت» یکی بساز، بعد دوباره امتحان کن."
+        )
+        await state.clear()
+        return
+
+    await state.update_data(price=price)
+    await state.set_state(FreightInvoice.card)
+    await message.answer(
+        "واریزی این باربری به کدوم کارت انجام بشه؟",
+        reply_markup=card_select_keyboard(cards, callback_prefix="freight_card"),
+    )
+
+
+@router.callback_query(FreightInvoice.card, F.data.startswith("freight_card:"))
+async def freight_card(callback: CallbackQuery, state: FSMContext):
+    card_id = int(callback.data.split(":")[1])
+    await state.update_data(card_id=card_id)
+    await state.set_state(FreightInvoice.username)
+    await callback.message.edit_text("✅ کارت انتخاب شد.")
+    await callback.message.answer("یوزرنیمِ کاربر رو بفرست (با @ یا بدون @):")
+    await callback.answer()
+
+
+@router.message(FreightInvoice.username)
+async def freight_username(message: Message, state: FSMContext):
+    username = message.text.strip().lstrip("@")
+    if not username:
+        await message.answer("یوزرنیم نامعتبره. دوباره بفرست.")
+        return
+
+    data = await state.get_data()
+    await state.clear()
+
+    from services import user_service
+
+    bot_user = await user_service.find_by_username(username)
+    if bot_user is None:
+        await message.answer(
+            f"⚠️ یوزرنیم @{username} تو کاربرای شناخته‌شده‌ی بات پیدا نشد "
+            "(یعنی هنوز /start نزده یا یوزرنیم اشتباهه)."
+        )
+        return
+
+    product = await product_service.create_product(
+        title="🚛 هزینه باربری",
+        description=None,
+        price=data["price"],
+        currency="تومان",
+        max_orders=None,
+        images=[data["image"]],
+        card_id=data["card_id"],
+        is_misc=True,
+    )
+
+    order, order_status = await order_service.create_order(
+        product_id=product.id,
+        user_id=bot_user.user_id,
+        username=bot_user.username or username,
+        full_name=bot_user.full_name,
+    )
+    if order is None:
+        await message.answer("⚠️ مشکلی تو ثبت پیش اومد، دوباره امتحان کن.")
+        return
+
+    result = await order_service.confirm_orders_and_invoice([order.id], message.bot)
+
+    if result["invoiced"]:
+        await message.answer(f"✅ فاکتور باربری برای @{username} ارسال شد.")
+    elif result["skipped_no_profile"]:
+        await message.answer(
+            f"⚠️ @{username} هنوز اطلاعاتشو کامل نکرده، فاکتور نرفت "
+            "(یادآوری براش فرستاده شد؛ بعد از تکمیل، دوباره از همینجا امتحان کن)."
+        )
+    elif result["failed_dm"]:
+        await message.answer(f"⚠️ ارسال فاکتور به پیویِ @{username} شکست خورد.")
+    else:
+        await message.answer("⚠️ فاکتور ارسال نشد.")

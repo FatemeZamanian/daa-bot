@@ -455,8 +455,8 @@ async def _finalize_confirm(message: Message, state: FSMContext, selected: list[
     if result["skipped_no_profile"]:
         ids = ", ".join(_order_ref(o) for o in result["skipped_no_profile"])
         lines.append(
-            f"⚠️ {len(result['skipped_no_profile'])} سفارش رد شد چون کاربرشون هنوز اطلاعاتشو کامل نکرده: {ids}\n"
-            "براشون یادآوری فرستاده شد؛ بعد از اینکه کامل کردن، دوباره از همینجا تایید کن."
+            f"⚠️ {len(result['skipped_no_profile'])} سفارش فعلاً معطل موند چون کاربرشون هنوز اطلاعاتشو کامل نکرده: {ids}\n"
+            "ازشون خواستیم اطلاعاتشونو بفرستن؛ همین که تکمیل کنن، فاکتورشون خودکار ارسال میشه و نیازی به تکرار این کار نیست."
         )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
@@ -658,8 +658,8 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
         )
     if result["skipped_no_profile"]:
         lines.append(
-            f"⚠️ {len(result['skipped_no_profile'])} نفر هنوز اطلاعاتشونو کامل نکردن، "
-            "فاکتور براشون نرفت (یادآوری براشون فرستاده شد)."
+            f"⚠️ {len(result['skipped_no_profile'])} نفر هنوز اطلاعاتشونو کامل نکردن. "
+            "ازشون خواستیم اطلاعاتشونو بفرستن؛ همین که تکمیل کنن، فاکتورشون خودکار ارسال میشه."
         )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
@@ -778,8 +778,8 @@ async def freight_username(message: Message, state: FSMContext):
         await message.answer(f"✅ فاکتور باربری برای @{username} ارسال شد.")
     elif result["skipped_no_profile"]:
         await message.answer(
-            f"⚠️ @{username} هنوز اطلاعاتشو کامل نکرده، فاکتور نرفت "
-            "(یادآوری براش فرستاده شد؛ بعد از تکمیل، دوباره از همینجا امتحان کن)."
+            f"⚠️ @{username} هنوز اطلاعاتشو کامل نکرده. ازش خواستیم اطلاعاتشو بفرسته؛ "
+            "همین که تکمیلش کنه، فاکتور خودکار براش ارسال میشه و نیازی به تکرار این کار نیست."
         )
     elif result["failed_dm"]:
         await message.answer(f"⚠️ ارسال فاکتور به پیویِ @{username} شکست خورد.")

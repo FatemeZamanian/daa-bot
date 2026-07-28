@@ -12,6 +12,11 @@ logger = logging.getLogger(__name__)
 
 IRAN_TZ = ZoneInfo("Asia/Tehran")
 
+# اگه ادمین برای زمانِ پست/انقضا به‌جای فرمت تاریخ فقط «-» بفرسته، این مقادیرِ
+# پیش‌فرض استفاده می‌شن تا کار ادمین راحت‌تر بشه
+DEFAULT_POST_DELAY_MINUTES = 2
+DEFAULT_EXPIRE_DELAY_HOURS = 24
+
 # تسک‌های async در حال شمارش‌معکوس برای پست کردن هر محصول، به تفکیک product_id
 _scheduled_tasks: dict[int, asyncio.Task] = {}
 # تسک‌های به‌روزرسانی پیام بعد از انقضای مهلت سفارش
@@ -20,6 +25,16 @@ _expire_tasks: dict[int, asyncio.Task] = {}
 
 def now_local() -> datetime:
     return datetime.now(IRAN_TZ)
+
+
+def default_scheduled_at() -> datetime:
+    """زمان پیش‌فرضِ پست در گروه: همین الان + ۲ دقیقه."""
+    return now_local() + timedelta(minutes=DEFAULT_POST_DELAY_MINUTES)
+
+
+def default_expires_at(scheduled_at: datetime) -> datetime:
+    """مهلت پیش‌فرضِ ثبت سفارش: ۲۴ ساعت بعد از زمانِ پست."""
+    return scheduled_at + timedelta(hours=DEFAULT_EXPIRE_DELAY_HOURS)
 
 
 def parse_scheduled_time(text: str) -> datetime | None:

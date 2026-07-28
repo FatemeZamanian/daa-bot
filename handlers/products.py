@@ -274,7 +274,8 @@ async def confirm_product(callback: CallbackQuery, state: FSMContext):
         "چه زمانی این محصول توی گروه پست بشه؟ یکی از این فرمت‌ها رو بفرستید:\n"
         "• «امروز 18:30»\n"
         "• «فردا 09:00»\n"
-        "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)"
+        "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)\n\n"
+        f"یا اگه فرقی نمی‌کنه، بنویسید «-» تا خودکار {scheduler.DEFAULT_POST_DELAY_MINUTES} دقیقه‌ی دیگه پست بشه."
     )
     await callback.answer()
 
@@ -282,18 +283,24 @@ async def confirm_product(callback: CallbackQuery, state: FSMContext):
 # ---------- زمان‌بندی ارسال در گروه ----------
 @router.message(AddProduct.schedule_time)
 async def get_schedule_time(message: Message, state: FSMContext):
-    target = scheduler.parse_scheduled_time(message.text)
+    text = message.text.strip()
 
-    if target is None:
-        await message.answer(
-            "فرمت زمان قابل تشخیص نبود 🤔 یکی از این‌ها رو امتحان کنید:\n"
-            "«امروز 18:30» یا «فردا 09:00» یا «2026-07-30 18:30»"
-        )
-        return
+    if text == "-":
+        target = scheduler.default_scheduled_at()
+    else:
+        target = scheduler.parse_scheduled_time(text)
 
-    if target < scheduler.now_local():
-        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
-        return
+        if target is None:
+            await message.answer(
+                "فرمت زمان قابل تشخیص نبود 🤔 یکی از این‌ها رو امتحان کنید:\n"
+                "«امروز 18:30» یا «فردا 09:00» یا «2026-07-30 18:30»\n"
+                "یا برای زمان پیش‌فرض «-» بفرستید."
+            )
+            return
+
+        if target < scheduler.now_local():
+            await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+            return
 
     await state.update_data(scheduled_at=target)
     await state.set_state(AddProduct.expire_time)
@@ -302,28 +309,35 @@ async def get_schedule_time(message: Message, state: FSMContext):
         "یکی از این فرمت‌ها رو بفرستید:\n"
         "• «امروز 18:30»\n"
         "• «فردا 09:00»\n"
-        "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)"
+        "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)\n\n"
+        f"یا اگه فرقی نمی‌کنه، بنویسید «-» تا خودکار {scheduler.DEFAULT_EXPIRE_DELAY_HOURS} ساعت بعد از زمان پست منقضی بشه."
     )
 
 
 # ---------- مهلت ثبت سفارش ----------
 @router.message(AddProduct.expire_time)
 async def get_expire_time(message: Message, state: FSMContext):
-    expires_at = scheduler.parse_scheduled_time(message.text)
-
-    if expires_at is None:
-        await message.answer(
-            "فرمت زمان قابل تشخیص نبود 🤔 یکی از این‌ها رو امتحان کنید:\n"
-            "«امروز 18:30» یا «فردا 09:00» یا «2026-07-30 18:30»"
-        )
-        return
-
-    if expires_at < scheduler.now_local():
-        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
-        return
-
     data = await state.get_data()
     scheduled_at = data["scheduled_at"]
+    text = message.text.strip()
+
+    if text == "-":
+        expires_at = scheduler.default_expires_at(scheduled_at)
+    else:
+        expires_at = scheduler.parse_scheduled_time(text)
+
+        if expires_at is None:
+            await message.answer(
+                "فرمت زمان قابل تشخیص نبود 🤔 یکی از این‌ها رو امتحان کنید:\n"
+                "«امروز 18:30» یا «فردا 09:00» یا «2026-07-30 18:30»\n"
+                "یا برای زمان پیش‌فرض «-» بفرستید."
+            )
+            return
+
+        if expires_at < scheduler.now_local():
+            await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+            return
+
     if expires_at <= scheduled_at:
         await message.answer(
             "مهلت سفارش باید بعد از زمان پست در گروه باشه. "
@@ -378,7 +392,8 @@ _TIME_HINT = (
     "یکی از این فرمت‌ها رو بفرستید:\n"
     "• «امروز 18:30»\n"
     "• «فردا 09:00»\n"
-    "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)"
+    "• «2026-07-30 18:30» (تاریخ میلادی: سال-ماه-روز ساعت:دقیقه)\n"
+    "یا برای زمان پیش‌فرض «-» بفرستید."
 )
 
 
@@ -615,21 +630,28 @@ async def edit_sizes(message: Message, state: FSMContext):
 
 @router.message(EditProduct.expires_at)
 async def edit_expires_at(message: Message, state: FSMContext):
-    expires_at = scheduler.parse_scheduled_time(message.text)
-    if expires_at is None:
-        await message.answer("فرمت زمان قابل تشخیص نبود 🤔\n" + _TIME_HINT)
-        return
-
-    if expires_at < scheduler.now_local():
-        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
-        return
-
     data = await state.get_data()
     product = await product_service.get_product(data["product_id"])
     if product is None:
         await state.clear()
         await message.answer("محصول پیدا نشد.", reply_markup=admin_main_menu())
         return
+
+    text = message.text.strip()
+    if text == "-":
+        base = product.scheduled_at or scheduler.now_local()
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=scheduler.IRAN_TZ)
+        expires_at = scheduler.default_expires_at(base)
+    else:
+        expires_at = scheduler.parse_scheduled_time(text)
+        if expires_at is None:
+            await message.answer("فرمت زمان قابل تشخیص نبود 🤔\n" + _TIME_HINT)
+            return
+
+        if expires_at < scheduler.now_local():
+            await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+            return
 
     if product.scheduled_at:
         scheduled_at = product.scheduled_at
@@ -656,14 +678,18 @@ async def edit_expires_at(message: Message, state: FSMContext):
 
 @router.message(EditProduct.scheduled_at)
 async def edit_scheduled_at(message: Message, state: FSMContext):
-    scheduled_at = scheduler.parse_scheduled_time(message.text)
-    if scheduled_at is None:
-        await message.answer("فرمت زمان قابل تشخیص نبود 🤔\n" + _TIME_HINT)
-        return
+    text = message.text.strip()
+    if text == "-":
+        scheduled_at = scheduler.default_scheduled_at()
+    else:
+        scheduled_at = scheduler.parse_scheduled_time(text)
+        if scheduled_at is None:
+            await message.answer("فرمت زمان قابل تشخیص نبود 🤔\n" + _TIME_HINT)
+            return
 
-    if scheduled_at < scheduler.now_local():
-        await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
-        return
+        if scheduled_at < scheduler.now_local():
+            await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
+            return
 
     data = await state.get_data()
     product = await product_service.get_product(data["product_id"])
@@ -695,4 +721,3 @@ async def edit_scheduled_at(message: Message, state: FSMContext):
     await _after_product_update(message.bot, product)
     await message.answer(f"✅ زمان پست به {scheduled_at.strftime('%Y-%m-%d %H:%M')} تغییر کرد.")
     await _show_edit_menu(message, state, data["product_id"])
-

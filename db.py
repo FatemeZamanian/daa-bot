@@ -87,6 +87,12 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS stage INTEGER NOT NULL DEFAULT 1"
         )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS confirm_message_id INTEGER"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mark VARCHAR(20)"
+        )
         # آیدی‌های جدید تلگرام از محدوده‌ی int32 بزرگ‌تر شدن؛ ستون رو به bigint ارتقا می‌دیم
         await conn.exec_driver_sql(
             "ALTER TABLE orders ALTER COLUMN user_id TYPE BIGINT"
@@ -108,3 +114,7 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN invoice_message_id INTEGER")
     if "stage" not in columns:
         await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN stage INTEGER NOT NULL DEFAULT 1")
+    if "confirm_message_id" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN confirm_message_id INTEGER")
+    if "payment_mark" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN payment_mark VARCHAR(20)")

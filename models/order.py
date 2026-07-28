@@ -32,5 +32,9 @@ class Order(Base):
     card_id = Column(Integer, ForeignKey("payment_cards.id"), nullable=True)
     # آیدی پیامِ فاکتور که در پیوی کاربر ارسال شده - برای تشخیص رسید از روی ریپلای
     invoice_message_id = Column(Integer, nullable=True)
+    # آیدی پیامِ این سفارش تو کانال تاییدی‌ها - برای آپدیت کردن تیک/ضربدر کنار یوزرنیم
+    confirm_message_id = Column(Integer, nullable=True)
+    # None (هنوز مشخص نشده) | verified (تیک خورده) | rejected (ضربدر خورده)
+    payment_mark = Column(String(20), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

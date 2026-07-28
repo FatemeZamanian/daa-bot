@@ -226,13 +226,41 @@ async def get_pending_orders() -> list[Order]:
     return pending
 
 
-async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
+async def get_pending_products() -> list[tuple[Product, int]]:
+    """لیست محصولاتی که سفارش در-انتظار دارن، همراه با تعداد سفارششون - برای صفحه‌ی انتخاب محصول."""
+    from services import product_service as _product_service
+
+    orders = await get_pending_orders()
+    counts: dict[int, int] = {}
+    for o in orders:
+        counts[o.product_id] = counts.get(o.product_id, 0) + 1
+
+    result = []
+    for product_id, count in counts.items():
+        product = await _product_service.get_product(product_id)
+        if product is not None:
+            result.append((product, count))
+    return result
+
+
+async def get_pending_orders_for_product(product_id: int) -> list[Order]:
+    """سفارش‌های در-انتظارِ یک محصولِ خاص - برای صفحه‌ی چک‌باکسیِ یوزرنیم‌ها."""
+    orders = await get_pending_orders()
+    return [o for o in orders if o.product_id == product_id]
+
+
+async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: float | None = None) -> dict:
     """
     سفارش‌های انتخاب‌شده توسط ادمین رو تایید می‌کنه.
 
     منطق: سفارش‌ها بر اساس (کاربر، کارتِ محصول) گروه‌بندی می‌شن تا اگه یک کاربر
     چند سفارش با کارت یکسان داشته باشه، فقط یک فاکتور با مبلغ جمع‌شده براش
     ارسال بشه (به‌جای چند تراکنش جدا به یک کارت که ممکنه باعث مسدودی کارت بشه).
+
+    rate_override: اگه داده بشه، به‌جای نرخِ ذخیره‌شده تو جدول نرخ ارز، همین مقدار
+    برای تبدیل قیمتِ محصولاتِ ارزی استفاده می‌شه (چون نرخ ارز نوسان داره و ادمین
+    موقع تایید هر بار می‌تونه نرخ روزِ دقیق‌تری بده). این مقدار همچنین برای
+    استفاده‌های بعدی (مثل نمایش قیمت تو پست گروه) ذخیره می‌شه.
 
     خروجی یک dict با کلیدهای:
       - invoiced: لیست سفارش‌هایی که فاکتورشون با موفقیت ارسال شد
@@ -271,17 +299,24 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
                 skipped_no_card.append(order)
                 continue
 
+            rate_used = None
             if product.currency == "تومان":
                 toman_price = product.price
             else:
-                rate = await rate_service.get_rate(product.currency)
-                if rate is None:
+                if rate_override is not None:
+                    rate_used = rate_override
+                    await rate_service.upsert_rate(product.currency, rate_override)
+                else:
+                    rate_used = await rate_service.get_rate(product.currency)
+                if rate_used is None:
                     skipped_no_rate.append(order)
                     continue
-                toman_price = product.price * rate
+                toman_price = product.price * rate_used
 
             key = (order.user_id, product.card_id)
-            groups.setdefault(key, []).append({"order": order, "product": product, "toman_price": toman_price})
+            groups.setdefault(key, []).append(
+                {"order": order, "product": product, "toman_price": toman_price, "rate_used": rate_used}
+            )
 
         invoiced: list[Order] = []
         failed_dm: list[tuple[int, list]] = []
@@ -296,7 +331,15 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
 
             lines = ["🧾 <b>فاکتور خرید</b>", ""]
             for i in items:
-                lines.append(f"• {i['product'].title} — {i['toman_price']:,.0f} تومان")
+                product = i["product"]
+                if i["rate_used"] is not None:
+                    lines.append(
+                        f"• {product.title}\n"
+                        f"   قیمت: {product.price:,.0f} {product.currency} × نرخ {i['rate_used']:,.0f} "
+                        f"= {i['toman_price']:,.0f} تومان"
+                    )
+                else:
+                    lines.append(f"• {product.title} — {i['toman_price']:,.0f} تومان")
             lines += [
                 "",
                 f"💰 مبلغ قابل پرداخت: {total:,.0f} تومان",
@@ -353,10 +396,28 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot) -> dict:
     }
 
 
+def _mark_symbol(payment_mark: str | None) -> str:
+    if payment_mark == "verified":
+        return "✅"
+    if payment_mark == "rejected":
+        return "❌"
+    return "▫️"
+
+
+def _build_confirm_caption(product: Product, orders: list[Order]) -> str:
+    lines = [f"✅ <b>{product.title}</b> - سفارش‌های تاییدشده:", ""]
+    for o in orders:
+        who = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
+        lines.append(f"{_mark_symbol(o.payment_mark)} {who}")
+    return "\n".join(lines)
+
+
 async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> None:
     """
     بعد از تایید موفق، برای هر محصول یک پست (عکس محصول + لیست کسایی که همین الان
-    تایید شدن) در کانال تاییدی‌ها می‌ذاره.
+    تایید شدن) در کانال تاییدی‌ها می‌ذاره. آیدی پیام رو رو خودِ سفارش‌ها ذخیره
+    می‌کنه تا بعداً (وقتی تو گروه کارت روی تیک/ضربدر زده میشه) بشه این پیام رو
+    ویرایش کرد.
     """
     import json as _json
 
@@ -378,11 +439,7 @@ async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> N
             if product is None:
                 continue
 
-            lines = [f"✅ <b>{product.title}</b> - سفارش‌های تاییدشده:", ""]
-            for o in orders:
-                who = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
-                lines.append(f"• {who}")
-            caption = "\n".join(lines)
+            caption = _build_confirm_caption(product, orders)
 
             try:
                 images = _json.loads(product.images) if product.images else []
@@ -391,15 +448,79 @@ async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> N
 
             try:
                 if images:
-                    await bot.send_photo(CONFIRM_CHANNEL_ID, images[0], caption=caption, parse_mode="HTML")
+                    sent = await bot.send_photo(CONFIRM_CHANNEL_ID, images[0], caption=caption, parse_mode="HTML")
                 else:
-                    await bot.send_message(CONFIRM_CHANNEL_ID, caption, parse_mode="HTML")
+                    sent = await bot.send_message(CONFIRM_CHANNEL_ID, caption, parse_mode="HTML")
             except Exception:
                 logger.exception(
                     "ارسال پست تاییدی به CONFIRM_CHANNEL_ID=%s برای محصول #%s شکست خورد",
                     CONFIRM_CHANNEL_ID,
                     product_id,
                 )
+                continue
+
+            for o in orders:
+                fresh_order = await session.get(Order, o.id)
+                if fresh_order is not None:
+                    fresh_order.confirm_message_id = sent.message_id
+            await session.commit()
+
+
+async def set_payment_mark(order_ids: list[int], mark: str) -> list[Order]:
+    """mark یکی از 'verified' یا 'rejected' هست - برای دکمه‌های تیک/ضربدر تو گروه کارت."""
+    async with async_session() as session:
+        updated = []
+        for order_id in order_ids:
+            order = await session.get(Order, order_id)
+            if order is None:
+                continue
+            order.payment_mark = mark
+            updated.append(order)
+        await session.commit()
+        for o in updated:
+            await session.refresh(o)
+        return updated
+
+
+async def refresh_confirm_message(bot, confirm_message_id: int) -> None:
+    """بعد از تغییر payment_mark، پستِ مربوطه تو کانال تاییدی‌ها رو با تیک/ضربدر جدید آپدیت می‌کنه."""
+    from config import CONFIRM_CHANNEL_ID
+
+    if not CONFIRM_CHANNEL_ID:
+        return
+
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order).where(Order.confirm_message_id == confirm_message_id)
+        )
+        orders = list(result.scalars().all())
+        if not orders:
+            return
+
+        product = await session.get(Product, orders[0].product_id)
+        if product is None:
+            return
+
+        caption = _build_confirm_caption(product, orders)
+
+    import json as _json
+
+    try:
+        images = _json.loads(product.images) if product.images else []
+    except Exception:
+        images = []
+
+    try:
+        if images:
+            await bot.edit_message_caption(
+                chat_id=CONFIRM_CHANNEL_ID, message_id=confirm_message_id, caption=caption, parse_mode="HTML"
+            )
+        else:
+            await bot.edit_message_text(
+                chat_id=CONFIRM_CHANNEL_ID, message_id=confirm_message_id, text=caption, parse_mode="HTML"
+            )
+    except Exception:
+        logger.exception("آپدیت پست تاییدی (message_id=%s) شکست خورد", confirm_message_id)
 
 
 async def find_invoiced_orders_by_message(user_id: int, invoice_message_id: int) -> list[Order]:

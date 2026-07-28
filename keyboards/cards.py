@@ -8,6 +8,18 @@ def card_toggle_keyboard(card_id: int, *, is_active: bool) -> InlineKeyboardMark
     )
 
 
+def receipt_verify_keyboard(order_ids: list[int]) -> InlineKeyboardMarkup:
+    ids_str = ",".join(str(i) for i in order_ids)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ تایید", callback_data=f"receipt_ok:{ids_str}"),
+                InlineKeyboardButton(text="❌ رد", callback_data=f"receipt_no:{ids_str}"),
+            ]
+        ]
+    )
+
+
 def card_select_keyboard(cards, *, callback_prefix: str) -> InlineKeyboardMarkup:
     """برای انتخاب کارت موقع ساخت/ویرایش محصول."""
     rows = [

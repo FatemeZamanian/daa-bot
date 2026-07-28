@@ -15,18 +15,17 @@ router.callback_query.filter(F.message.chat.type == "private")
 
 
 class ConfirmOrders(StatesGroup):
-    selecting = State()
-
-
-class InvoiceByUsername(StatesGroup):
     pick_product = State()
-    usernames = State()
+    selecting = State()
+    rate = State()
 
 
-class MiscInvoice(StatesGroup):
+class SendInvoice(StatesGroup):
     photo = State()
     title = State()
+    currency = State()
     price = State()
+    rate = State()
     card = State()
     usernames = State()
 
@@ -262,31 +261,36 @@ async def edit_order_apply(callback: CallbackQuery):
     await callback.answer("سفارش ویرایش شد ✅")
 
 
-# ==================== تایید چندتایی سفارش‌ها و صدور فاکتور ====================
+# ==================== تایید سفارش‌ها و صدور فاکتور (لیست محصول -> لیست یوزرنیم) ====================
 
-async def _render_pending(orders: list, selected: set[int]) -> tuple[str, InlineKeyboardMarkup]:
-    by_product: dict[int, list] = {}
-    for o in orders:
-        by_product.setdefault(o.product_id, []).append(o)
-
-    rows: list[list[InlineKeyboardButton]] = []
-    for product_id, prod_orders in by_product.items():
-        product = await product_service.get_product(product_id)
-        title = product.title if product else "(محصول حذف‌شده)"
-        rows.append([InlineKeyboardButton(text=f"📦 {title}", callback_data="noop")])
-        for o in prod_orders:
-            name = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
-            variant = " / ".join(x for x in [o.color, o.size] if x)
-            variant_text = f" ({variant})" if variant else ""
-            mark = "✅" if o.id in selected else "⬜"
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text=f"{mark} {name}{variant_text}",
-                        callback_data=f"pconf_toggle:{o.id}",
-                    )
-                ]
+def _product_pick_keyboard(products_with_counts: list[tuple]) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"📦 {p.title} ({count} سفارش در انتظار)",
+                callback_data=f"pconf_pick_product:{p.id}",
             )
+        ]
+        for p, count in products_with_counts
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _render_pending(product, orders: list, selected: set[int]) -> tuple[str, InlineKeyboardMarkup]:
+    rows: list[list[InlineKeyboardButton]] = []
+    for o in orders:
+        name = f"@{o.username}" if o.username else (o.full_name or "کاربر ناشناس")
+        variant = " / ".join(x for x in [o.color, o.size] if x)
+        variant_text = f" ({variant})" if variant else ""
+        mark = "✅" if o.id in selected else "⬜"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{mark} {name}{variant_text}",
+                    callback_data=f"pconf_toggle:{o.id}",
+                )
+            ]
+        )
 
     rows.append(
         [InlineKeyboardButton(text=f"✅ تایید انتخاب‌شده‌ها ({len(selected)})", callback_data="pconf_go")]
@@ -294,32 +298,66 @@ async def _render_pending(orders: list, selected: set[int]) -> tuple[str, Inline
     rows.append(
         [InlineKeyboardButton(text=f"❌ رد کردن انتخاب‌شده‌ها ({len(selected)})", callback_data="pconf_reject")]
     )
-    rows.append([InlineKeyboardButton(text="↩️ انصراف", callback_data="pconf_cancel")])
+    rows.append([InlineKeyboardButton(text="🔙 برگشت به لیست محصولات", callback_data="pconf_back")])
 
     text = (
-        f"🧾 {len(orders)} سفارش در انتظار تایید (فقط محصولاتی که مهلت/ظرفیتشون تموم شده).\n"
+        f"📦 <b>{product.title}</b>\n"
+        f"🧾 {len(orders)} سفارش در انتظار تایید.\n"
         "روی هر سفارش بزن تا انتخاب/لغوِ انتخاب بشه.\n\n"
-        "✅ تایید = فاکتور صادر میشه | ❌ رد کردن = سفارش کاملاً حذف میشه\n\n"
-        "توجه: سفارش‌های یک کاربر که به یک کارت مربوطن، یکجا و با مبلغ جمع‌شده فاکتور می‌شن."
+        "✅ تایید = فاکتور صادر میشه | ❌ رد کردن = سفارش کاملاً حذف میشه"
     )
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(F.text == "💳 تایید و صدور فاکتور")
-async def list_pending_orders(message: Message, state: FSMContext):
-    orders = await order_service.get_pending_orders()
+async def list_pending_products(message: Message, state: FSMContext):
+    products_with_counts = await order_service.get_pending_products()
+    if not products_with_counts:
+        await message.answer("محصولی با سفارش در-انتظار تایید وجود نداره.")
+        return
+
+    await state.clear()
+    await state.set_state(ConfirmOrders.pick_product)
+    await message.answer(
+        "برای کدوم محصول می‌خوای وضعیتِ سفارش‌ها رو مشخص کنی؟",
+        reply_markup=_product_pick_keyboard(products_with_counts),
+    )
+
+
+@router.callback_query(ConfirmOrders.pick_product, F.data.startswith("pconf_pick_product:"))
+async def pick_product_for_confirm(callback: CallbackQuery, state: FSMContext):
+    product_id = int(callback.data.split(":")[1])
+    product = await product_service.get_product(product_id)
+    if product is None:
+        await callback.answer("محصول پیدا نشد.", show_alert=True)
+        return
+
+    orders = await order_service.get_pending_orders_for_product(product_id)
     if not orders:
-        await message.answer("سفارش پرداخت‌نشده‌ای برای تایید وجود نداره.")
+        await callback.answer("دیگه سفارش در-انتظاری برای این محصول نیست.", show_alert=True)
         return
 
     await state.set_state(ConfirmOrders.selecting)
-    await state.update_data(selected=[])
-    text, keyboard = await _render_pending(orders, set())
-    await message.answer(text, reply_markup=keyboard)
+    await state.update_data(product_id=product_id, selected=[])
+    text, keyboard = await _render_pending(product, orders, set())
+    await callback.message.edit_text(text, reply_markup=keyboard)
+    await callback.answer()
 
 
-@router.callback_query(ConfirmOrders.selecting, F.data == "noop")
-async def noop_callback(callback: CallbackQuery):
+@router.callback_query(ConfirmOrders.selecting, F.data == "pconf_back")
+async def back_to_product_list(callback: CallbackQuery, state: FSMContext):
+    products_with_counts = await order_service.get_pending_products()
+    if not products_with_counts:
+        await state.clear()
+        await callback.message.edit_text("محصولی با سفارش در-انتظار تایید وجود نداره.")
+        await callback.answer()
+        return
+
+    await state.set_state(ConfirmOrders.pick_product)
+    await callback.message.edit_text(
+        "برای کدوم محصول می‌خوای وضعیتِ سفارش‌ها رو مشخص کنی؟",
+        reply_markup=_product_pick_keyboard(products_with_counts),
+    )
     await callback.answer()
 
 
@@ -331,20 +369,14 @@ async def toggle_pending_order(callback: CallbackQuery, state: FSMContext):
     selected.symmetric_difference_update({order_id})
     await state.update_data(selected=list(selected))
 
-    orders = await order_service.get_pending_orders()
-    text, keyboard = await _render_pending(orders, selected)
+    product = await product_service.get_product(data["product_id"])
+    orders = await order_service.get_pending_orders_for_product(data["product_id"])
+    text, keyboard = await _render_pending(product, orders, selected)
     try:
         await callback.message.edit_text(text, reply_markup=keyboard)
     except Exception:
         # اگه متن تغییری نکرده باشه، تلگرام خطای "message is not modified" میده - بی‌خطره
         pass
-    await callback.answer()
-
-
-@router.callback_query(ConfirmOrders.selecting, F.data == "pconf_cancel")
-async def cancel_pending_selection(callback: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await callback.message.edit_text("لغو شد ❌")
     await callback.answer()
 
 
@@ -370,7 +402,39 @@ async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
         await callback.answer("هیچ سفارشی انتخاب نشده.", show_alert=True)
         return
 
-    result = await order_service.confirm_orders_and_invoice(selected, callback.bot)
+    product = await product_service.get_product(data["product_id"])
+    await callback.answer()
+
+    if product and product.currency != "تومان":
+        await state.set_state(ConfirmOrders.rate)
+        await state.update_data(selected=selected)
+        await callback.message.edit_text(
+            f"چون واحد این محصول «{product.currency}»ـه و نرخ ارز نوسان داره، "
+            f"نرخِ فعلیِ ۱ {product.currency} به تومان رو وارد کن (فقط عدد):"
+        )
+        return
+
+    await _finalize_confirm(callback.message, state, selected, rate_override=None)
+
+
+@router.message(ConfirmOrders.rate)
+async def get_confirm_rate(message: Message, state: FSMContext):
+    text = message.text.strip().replace(",", "")
+    try:
+        rate = float(text)
+        if rate <= 0:
+            raise ValueError
+    except ValueError:
+        await message.answer("نرخ نامعتبره. فقط عدد مثبت بفرست، مثلاً: 95000")
+        return
+
+    data = await state.get_data()
+    selected = data.get("selected", [])
+    await _finalize_confirm(message, state, selected, rate_override=rate)
+
+
+async def _finalize_confirm(message: Message, state: FSMContext, selected: list[int], rate_override: float | None):
+    result = await order_service.confirm_orders_and_invoice(selected, message.bot, rate_override=rate_override)
     await state.clear()
 
     lines = []
@@ -403,140 +467,68 @@ async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
     if not lines:
         lines.append("هیچ تغییری اعمال نشد.")
 
-    await callback.message.edit_text("\n\n".join(lines))
-    await callback.answer()
-
-
-# ==================== ارسال فاکتور با لیست یوزرنیم ====================
-
-@router.message(F.text == "🧾 ارسال فاکتور با یوزرنیم")
-async def invoice_by_username_start(message: Message, state: FSMContext):
-    from keyboards.products import edit_products_keyboard
-
-    products = await product_service.get_all_products()
-    if not products:
-        await message.answer("هنوز هیچ محصولی ثبت نشده است.")
-        return
-
-    await state.clear()
-    await state.set_state(InvoiceByUsername.pick_product)
-    await message.answer(
-        "برای کدوم محصول می‌خوای فاکتور بفرستی؟\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)",
-        reply_markup=edit_products_keyboard(products, callback_prefix="invoice_product"),
-    )
-
-
-@router.callback_query(InvoiceByUsername.pick_product, F.data.startswith("invoice_product:"))
-async def invoice_by_username_pick_product(callback: CallbackQuery, state: FSMContext):
-    product_id = int(callback.data.split(":")[1])
-    product = await product_service.get_product(product_id)
-    if product is None:
-        await callback.answer("محصول پیدا نشد.", show_alert=True)
-        return
-
-    await state.update_data(product_id=product_id)
-    await state.set_state(InvoiceByUsername.usernames)
-    await callback.message.edit_text(f"📦 محصول انتخاب‌شده: {product.title}")
-    await callback.message.answer(
-        "حالا یوزرنیم افرادی که می‌خوای براشون فاکتور بفرستی رو بفرست؛ هر کدوم تو یک خط جدا "
-        "(با @ یا بدون @ فرقی نداره). مثال:\n\nali_shop\n@sara_1234\nreza99"
-    )
-    await callback.answer()
-
-
-@router.message(InvoiceByUsername.usernames)
-async def invoice_by_username_send(message: Message, state: FSMContext):
-    data = await state.get_data()
-    product_id = data["product_id"]
-
-    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
-    usernames = [u for u in raw_lines if u]
-    if not usernames:
-        await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
-        return
-
-    wanted = {u.lower() for u in usernames}
-
-    pending = await order_service.get_pending_orders()
-    matched_order_ids = []
-    matched_usernames = set()
-    for o in pending:
-        if o.product_id != product_id:
-            continue
-        if o.username and o.username.lower() in wanted:
-            matched_order_ids.append(o.id)
-            matched_usernames.add(o.username.lower())
-
-    not_found = [u for u in usernames if u.lower() not in matched_usernames]
-
-    await state.clear()
-
-    if not matched_order_ids:
-        await message.answer(
-            "هیچ سفارشِ در-انتظاری برای این محصول با این یوزرنیم‌ها پیدا نشد.\n"
-            "(شاید قبلاً تایید شده باشن، یا یوزرنیم اشتباه باشه.)"
-        )
-        return
-
-    result = await order_service.confirm_orders_and_invoice(matched_order_ids, message.bot)
-
-    lines = []
-    if result["invoiced"]:
-        lines.append(f"✅ فاکتور برای {len(result['invoiced'])} سفارش ارسال شد.")
-    if not_found:
-        lines.append(
-            f"⚠️ {len(not_found)} یوزرنیم سفارشِ در-انتظاری برای این محصول نداشتن: "
-            + ", ".join(f"@{u}" for u in not_found)
-        )
-    if result["skipped_no_card"]:
-        ids = ", ".join(_order_ref(o) for o in result["skipped_no_card"])
-        lines.append(f"⚠️ این محصول هنوز کارتی نداره، سفارش‌های {ids} رد شدن.")
-    if result["skipped_no_profile"]:
-        ids = ", ".join(_order_ref(o) for o in result["skipped_no_profile"])
-        lines.append(f"⚠️ کاربر این سفارش‌ها هنوز اطلاعاتشو کامل نکرده، رد شدن: {ids}")
-    if result["skipped_no_rate"]:
-        ids = ", ".join(_order_ref(o) for o in result["skipped_no_rate"])
-        lines.append(f"⚠️ نرخ ارزِ این محصول ثبت نشده، سفارش‌های {ids} رد شدن.")
-    if result["failed_dm"]:
-        total_failed = sum(len(orders) for _, orders in result["failed_dm"])
-        lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} سفارش شکست خورد.")
-
     await message.answer("\n\n".join(lines))
 
 
-# ==================== فاکتور کالای متفرقه (بدون محصول در کاتالوگ) ====================
-
-@router.message(F.text == "🧾 فاکتور کالای متفرقه")
-async def misc_invoice_start(message: Message, state: FSMContext):
+@router.message(F.text == "/cancel", ConfirmOrders.rate)
+async def cancel_confirm_rate(message: Message, state: FSMContext):
     await state.clear()
-    await state.set_state(MiscInvoice.photo)
+    await message.answer("لغو شد ❌")
+
+
+# ==================== ارسال فاکتور (محصول موجود یا کالای متفرقه، با ارز و نرخ) ====================
+
+@router.message(F.text == "🧾 ارسال فاکتور")
+async def send_invoice_start(message: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(SendInvoice.photo)
     await message.answer(
-        "یک عکس برای این کالای متفرقه بفرست.\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)"
+        "یک عکس برای این محصول بفرست.\n(هر زمان خواستید /cancel رو بزنید تا لغو بشه)"
     )
 
 
-@router.message(MiscInvoice.photo, F.photo)
-async def misc_invoice_photo(message: Message, state: FSMContext):
+@router.message(SendInvoice.photo, F.photo)
+async def send_invoice_photo(message: Message, state: FSMContext):
     file_id = message.photo[-1].file_id
     await state.update_data(image=file_id)
-    await state.set_state(MiscInvoice.title)
-    await message.answer("عنوان کالا رو بفرست:")
+    await state.set_state(SendInvoice.title)
+    await message.answer("عنوان محصول رو بفرست:")
 
 
-@router.message(MiscInvoice.photo)
-async def misc_invoice_photo_invalid(message: Message):
+@router.message(SendInvoice.photo)
+async def send_invoice_photo_invalid(message: Message):
     await message.answer("لطفاً یک عکس بفرست.")
 
 
-@router.message(MiscInvoice.title)
-async def misc_invoice_title(message: Message, state: FSMContext):
+@router.message(SendInvoice.title)
+async def send_invoice_title(message: Message, state: FSMContext):
     await state.update_data(title=message.text.strip())
-    await state.set_state(MiscInvoice.price)
-    await message.answer("مبلغ نهایی به تومان رو بفرست (فقط عدد، بدون کاما یا حروف):")
+    await state.set_state(SendInvoice.currency)
+
+    from keyboards.products import CURRENCIES
+
+    rows = [[InlineKeyboardButton(text=c, callback_data=f"send_invoice_currency:{c}")] for c in CURRENCIES]
+    rows.append(
+        [InlineKeyboardButton(text="تومان (بدون نیاز به نرخ ارز)", callback_data="send_invoice_currency:تومان")]
+    )
+    await message.answer(
+        "واحد ارزیِ قیمتِ این کالا رو انتخاب کن:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
 
 
-@router.message(MiscInvoice.price)
-async def misc_invoice_price(message: Message, state: FSMContext):
+@router.callback_query(SendInvoice.currency, F.data.startswith("send_invoice_currency:"))
+async def send_invoice_currency(callback: CallbackQuery, state: FSMContext):
+    currency = callback.data.split(":", 1)[1]
+    await state.update_data(currency=currency)
+    await state.set_state(SendInvoice.price)
+    await callback.message.edit_text(f"✅ واحد ارزی: {currency}")
+    await callback.message.answer(f"قیمتِ کالا رو به {currency} بفرست (فقط عدد):")
+    await callback.answer()
+
+
+@router.message(SendInvoice.price)
+async def send_invoice_price(message: Message, state: FSMContext):
     text = message.text.strip().replace(",", "")
     try:
         price = float(text)
@@ -544,6 +536,33 @@ async def misc_invoice_price(message: Message, state: FSMContext):
         await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
         return
 
+    data = await state.get_data()
+    await state.update_data(price=price)
+
+    if data["currency"] == "تومان":
+        await _ask_send_invoice_card(message, state)
+        return
+
+    await state.set_state(SendInvoice.rate)
+    await message.answer(f"چون واحدش «{data['currency']}»ـه، نرخ فعلیِ ۱ {data['currency']} به تومان رو وارد کن (فقط عدد):")
+
+
+@router.message(SendInvoice.rate)
+async def send_invoice_rate(message: Message, state: FSMContext):
+    text = message.text.strip().replace(",", "")
+    try:
+        rate = float(text)
+        if rate <= 0:
+            raise ValueError
+    except ValueError:
+        await message.answer("نرخ نامعتبره. فقط عدد مثبت بفرست، مثلاً: 65000")
+        return
+
+    await state.update_data(rate=rate)
+    await _ask_send_invoice_card(message, state)
+
+
+async def _ask_send_invoice_card(message: Message, state: FSMContext):
     from services import card_service
     from keyboards.cards import card_select_keyboard
 
@@ -555,19 +574,18 @@ async def misc_invoice_price(message: Message, state: FSMContext):
         await state.clear()
         return
 
-    await state.update_data(price=price)
-    await state.set_state(MiscInvoice.card)
+    await state.set_state(SendInvoice.card)
     await message.answer(
         "واریزی این کالا به کدوم کارت انجام بشه؟",
-        reply_markup=card_select_keyboard(cards, callback_prefix="misc_invoice_card"),
+        reply_markup=card_select_keyboard(cards, callback_prefix="send_invoice_card"),
     )
 
 
-@router.callback_query(MiscInvoice.card, F.data.startswith("misc_invoice_card:"))
-async def misc_invoice_card(callback: CallbackQuery, state: FSMContext):
+@router.callback_query(SendInvoice.card, F.data.startswith("send_invoice_card:"))
+async def send_invoice_card(callback: CallbackQuery, state: FSMContext):
     card_id = int(callback.data.split(":")[1])
     await state.update_data(card_id=card_id)
-    await state.set_state(MiscInvoice.usernames)
+    await state.set_state(SendInvoice.usernames)
     await callback.message.edit_text("✅ کارت انتخاب شد.")
     await callback.message.answer(
         "حالا یوزرنیمِ افرادی که می‌خوای براشون فاکتور بفرستی رو بفرست؛ هر کدوم تو یک خط جدا "
@@ -576,8 +594,8 @@ async def misc_invoice_card(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@router.message(MiscInvoice.usernames)
-async def misc_invoice_usernames(message: Message, state: FSMContext):
+@router.message(SendInvoice.usernames)
+async def send_invoice_usernames(message: Message, state: FSMContext):
     raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
     usernames = [u for u in raw_lines if u]
     if not usernames:
@@ -609,7 +627,7 @@ async def misc_invoice_usernames(message: Message, state: FSMContext):
         title=data["title"],
         description=None,
         price=data["price"],
-        currency="تومان",
+        currency=data["currency"],
         max_orders=None,
         images=[data["image"]],
         card_id=data["card_id"],
@@ -627,7 +645,8 @@ async def misc_invoice_usernames(message: Message, state: FSMContext):
         if order is not None:
             order_ids.append(order.id)
 
-    result = await order_service.confirm_orders_and_invoice(order_ids, message.bot)
+    rate_override = data.get("rate")  # None اگه واحد تومان بوده - یعنی نیازی به تبدیل نیست
+    result = await order_service.confirm_orders_and_invoice(order_ids, message.bot, rate_override=rate_override)
 
     lines = []
     if result["invoiced"]:
@@ -647,6 +666,7 @@ async def misc_invoice_usernames(message: Message, state: FSMContext):
         lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")
 
     await message.answer("\n\n".join(lines) if lines else "هیچ فاکتوری ارسال نشد.")
+
 
 
 # ==================== ارسال باربری ====================

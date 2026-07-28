@@ -70,7 +70,10 @@ async def start_profile_edit(message: Message) -> None:
     )
 
 
-@router.message(lambda message: bool(message.from_user) and message.from_user.id in _pending_profile)
+@router.message(
+    F.text,
+    lambda message: bool(message.from_user) and message.from_user.id in _pending_profile,
+)
 async def continue_profile_collection(message: Message):
     text = (message.text or "").strip()
 
@@ -222,9 +225,13 @@ async def handle_receipt(message: Message):
         f"📦 محصولات: {', '.join(product_titles) if product_titles else '-'}"
     )
 
+    from keyboards.cards import receipt_verify_keyboard
+
     try:
         await message.forward(card.chat_id)
-        await message.bot.send_message(card.chat_id, caption)
+        await message.bot.send_message(
+            card.chat_id, caption, reply_markup=receipt_verify_keyboard([o.id for o in orders])
+        )
     except Exception:
         logger.exception(
             "فوروارد رسید به گروه کارت (chat_id=%s, card=%s) شکست خورد",

@@ -100,6 +100,22 @@ async def order_combo_selected(callback: CallbackQuery):
         )
         return
 
+    if not await user_service.is_known(user.id):
+        me = await callback.bot.get_me()
+        await callback.answer(
+            f"⛔ سفارش شما ثبت نشد.\n"
+            f"اول باید ربات رو استارت کنید، بعد دوباره روی همین دکمه بزنید.",
+            show_alert=True,
+        )
+        try:
+            await callback.message.reply(
+                f"{_mention(user)} برای ثبت سفارش، اول باید ربات رو استارت کنید 👇",
+                reply_markup=start_bot_prompt_keyboard(me.username),
+            )
+        except Exception:
+            pass
+        return
+
     colors = product_service.get_colors(product)
     sizes = product_service.get_sizes(product)
 

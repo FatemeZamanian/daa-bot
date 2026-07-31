@@ -1,4 +1,5 @@
 import logging
+import re
 
 from aiogram import Router, F
 from aiogram.exceptions import TelegramForbiddenError
@@ -251,17 +252,28 @@ async def handle_receipt(message: Message):
         return
 
     product_titles = []
+    total = 0.0
+    shipping_method = None
     for o in orders:
         product = await product_service.get_product(o.product_id)
-        if product:
-            product_titles.append(product.title)
+        title = product.title if product else "کالا"
+        product_titles.append(title)
+        amount = (o.invoiced_amount or 0) + (o.penalty_amount or 0)
+        total += amount
+        m = re.match(r"📦 هزینه ارسال \((.+)\)", title)
+        if m:
+            shipping_method = m.group(1)
 
     who = f"@{message.from_user.username}" if message.from_user.username else message.from_user.full_name
-    caption = (
-        "🧾 رسید پرداخت جدید\n"
-        f"👤 {who}\n"
-        f"📦 محصولات: {', '.join(product_titles) if product_titles else '-'}"
-    )
+    lines = ["🧾 رسید پرداخت جدید", f"👤 {who}"]
+    if shipping_method:
+        lines.append(f"🚚 نوع دریافت: {shipping_method}")
+    lines.append("")
+    for o, title in zip(orders, product_titles):
+        amount = (o.invoiced_amount or 0) + (o.penalty_amount or 0)
+        lines.append(f"• {title} — {amount:,.0f} تومان")
+    lines += ["", f"💰 مبلغ کل: {total:,.0f} تومان"]
+    caption = "\n".join(lines)
 
     from keyboards.cards import receipt_verify_keyboard
 

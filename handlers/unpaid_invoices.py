@@ -1,0 +1,171 @@
+from aiogram import Router, F
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.context import FSMContext
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+
+from config import ADMIN_IDS
+from services import order_service, product_service
+from keyboards.admin import admin_main_menu
+
+router = Router()
+# این روتر فقط برای ادمین‌هاست و فقط توی پیوی
+router.message.filter(F.from_user.id.in_(ADMIN_IDS))
+router.message.filter(F.chat.type == "private")
+router.callback_query.filter(F.from_user.id.in_(ADMIN_IDS))
+router.callback_query.filter(F.message.chat.type == "private")
+
+
+class ApplyPenalty(StatesGroup):
+    amount = State()
+
+
+def _group_key(group: dict) -> str:
+    return f"{group['user_id']}:{group['invoice_message_id']}"
+
+
+def _group_label(group: dict) -> str:
+    first = group["orders"][0]
+    who = f"@{first.username}" if first.username else (first.full_name or "کاربر ناشناس")
+    mark = "❌ " if group.get("rejected") else ""
+    return f"{mark}{who} — {group['total']:,.0f} تومان"
+
+
+def _list_keyboard(groups: list[dict]) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=_group_label(g), callback_data=f"uinv:show:{_group_key(g)}")]
+        for g in groups
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _detail_keyboard(group: dict) -> InlineKeyboardMarkup:
+    key = _group_key(group)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🚨 اعمال جریمه", callback_data=f"uinv:penalty:{key}")],
+            [InlineKeyboardButton(text="🔙 برگشت به لیست", callback_data="uinv:list")],
+        ]
+    )
+
+
+async def _detail_text(group: dict) -> str:
+    first = group["orders"][0]
+    who = f"@{first.username}" if first.username else (first.full_name or "کاربر ناشناس")
+    header = "🧾 <b>فاکتورِ پرداخت‌نشده</b>"
+    if group.get("rejected"):
+        header = "🧾 <b>فاکتورِ پرداخت‌نشده</b>\n❌ رسیدِ این فاکتور رد شده"
+    lines = [header, f"👤 {who}", ""]
+
+    for o in group["orders"]:
+        product = await product_service.get_product(o.product_id)
+        title = product.title if product else "کالا"
+        variant = " / ".join(x for x in [o.color, o.size] if x)
+        variant_text = f" ({variant})" if variant else ""
+        amount = o.invoiced_amount or 0
+        lines.append(f"• {title}{variant_text} — {amount:,.0f} تومان")
+
+    total_penalty = sum(o.penalty_amount or 0 for o in group["orders"])
+    if total_penalty:
+        lines.append(f"• ⚠️ جریمه‌ی قبلی — {total_penalty:,.0f} تومان")
+
+    created = first.created_at.strftime("%Y-%m-%d %H:%M") if first.created_at else "-"
+    lines += [
+        "",
+        f"💰 مبلغ کل: {group['total']:,.0f} تومان",
+        f"🕒 تاریخ سفارش: {created}",
+    ]
+    return "\n".join(lines)
+
+
+@router.message(F.text == "🧾 فاکتورهای پرداخت‌نشده")
+async def list_unpaid_invoices(message: Message):
+    groups = await order_service.get_unpaid_invoice_groups()
+    if not groups:
+        await message.answer("در حال حاضر فاکتورِ پرداخت‌نشده‌ای وجود نداره ✅", reply_markup=admin_main_menu())
+        return
+
+    await message.answer(
+        f"🧾 {len(groups)} فاکتورِ پرداخت‌نشده (منتظر رسید یا رسیدِ ردشده):\n"
+        "برای دیدن جزئیات و اعمال جریمه، روی هرکدوم بزنید.\n"
+        "❌ یعنی رسیدِ این فاکتور قبلاً رد شده.",
+        reply_markup=_list_keyboard(groups),
+    )
+
+
+@router.callback_query(F.data == "uinv:list")
+async def back_to_list(callback: CallbackQuery):
+    groups = await order_service.get_unpaid_invoice_groups()
+    if not groups:
+        await callback.message.edit_text("در حال حاضر فاکتورِ پرداخت‌نشده‌ای وجود نداره ✅")
+        await callback.answer()
+        return
+
+    await callback.message.edit_text(
+        f"🧾 {len(groups)} فاکتورِ پرداخت‌نشده (منتظر رسید یا رسیدِ ردشده):\n"
+        "برای دیدن جزئیات و اعمال جریمه، روی هرکدوم بزنید.\n"
+        "❌ یعنی رسیدِ این فاکتور قبلاً رد شده.",
+        reply_markup=_list_keyboard(groups),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("uinv:show:"))
+async def show_invoice_detail(callback: CallbackQuery):
+    _, _, user_id, invoice_message_id = callback.data.split(":")
+    group = await order_service.get_invoice_group(int(user_id), int(invoice_message_id))
+    if group is None:
+        await callback.answer("این فاکتور دیگه در دسترس نیست (شاید همین الان پرداخت شد).", show_alert=True)
+        return
+
+    await callback.message.edit_text(await _detail_text(group), reply_markup=_detail_keyboard(group), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("uinv:penalty:"))
+async def ask_penalty_amount(callback: CallbackQuery, state: FSMContext):
+    _, _, user_id, invoice_message_id = callback.data.split(":")
+    group = await order_service.get_invoice_group(int(user_id), int(invoice_message_id))
+    if group is None:
+        await callback.answer("این فاکتور دیگه در دسترس نیست (شاید همین الان پرداخت شد).", show_alert=True)
+        return
+
+    await state.set_state(ApplyPenalty.amount)
+    await state.update_data(user_id=int(user_id), invoice_message_id=int(invoice_message_id))
+    await callback.message.answer(
+        "💰 مبلغ جریمه رو به تومان بفرستید (فقط عدد، مثلاً 50000):"
+    )
+    await callback.answer()
+
+
+@router.message(ApplyPenalty.amount)
+async def apply_penalty_amount(message: Message, state: FSMContext):
+    text = message.text.strip().replace(",", "").replace("٬", "")
+    if not text.isdigit():
+        await message.answer("لطفاً فقط عدد بفرستید (مثلاً 50000).")
+        return
+
+    penalty = float(text)
+    data = await state.get_data()
+    await state.clear()
+
+    result = await order_service.apply_penalty_and_resend_invoice(
+        data["user_id"], data["invoice_message_id"], penalty, message.bot
+    )
+
+    if not result["ok"]:
+        reason = result.get("reason")
+        if reason == "not_found":
+            await message.answer("این فاکتور دیگه پیدا نشد (شاید همین الان پرداخت شد).", reply_markup=admin_main_menu())
+        else:
+            await message.answer(
+                "⚠️ جریمه ثبت شد ولی ارسال فاکتورِ جدید به پیویِ کاربر شکست خورد "
+                "(احتمالاً کاربر ربات رو بلاک کرده).",
+                reply_markup=admin_main_menu(),
+            )
+        return
+
+    await message.answer(
+        f"✅ جریمه اعمال شد. فاکتورِ قبلی حذف شد و فاکتورِ جدید با مبلغ کلِ "
+        f"{result['total']:,.0f} تومان برای کاربر ارسال شد.",
+        reply_markup=admin_main_menu(),
+    )

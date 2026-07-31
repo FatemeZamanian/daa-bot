@@ -669,6 +669,7 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
 
 
 
+
 # ==================== ارسال باربری ====================
 
 @router.message(F.text == "🚛 ارسال باربری")
@@ -702,6 +703,11 @@ async def freight_price(message: Message, state: FSMContext):
         await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
         return
 
+    await state.update_data(price=price)
+    await _freight_ask_card(message, state)
+
+
+async def _freight_ask_card(message: Message, state: FSMContext) -> None:
     from services import card_service
     from keyboards.cards import card_select_keyboard
 
@@ -713,7 +719,6 @@ async def freight_price(message: Message, state: FSMContext):
         await state.clear()
         return
 
-    await state.update_data(price=price)
     await state.set_state(FreightInvoice.card)
     await message.answer(
         "واریزی این باربری به کدوم کارت انجام بشه؟",
@@ -772,16 +777,15 @@ async def freight_username(message: Message, state: FSMContext):
         await message.answer("⚠️ مشکلی تو ثبت پیش اومد، دوباره امتحان کن.")
         return
 
-    result = await order_service.confirm_orders_and_invoice([order.id], message.bot)
+    from handlers.freight_shipping import send_shipping_method_prompt
 
-    if result["invoiced"]:
-        await message.answer(f"✅ فاکتور باربری برای @{username} ارسال شد.")
-    elif result["skipped_no_profile"]:
+    sent_ok = await send_shipping_method_prompt(message.bot, order)
+    if sent_ok:
         await message.answer(
-            f"⚠️ @{username} هنوز اطلاعاتشو کامل نکرده. ازش خواستیم اطلاعاتشو بفرسته؛ "
-            "همین که تکمیلش کنه، فاکتور خودکار براش ارسال میشه و نیازی به تکرار این کار نیست."
+            f"✅ ثبت شد. حالا از @{username} در پیوی ربات خواسته شد نوع ارسالش رو انتخاب کنه؛ "
+            "به‌محض انتخابش، فاکتورِ نهایی خودکار براش ارسال میشه."
         )
-    elif result["failed_dm"]:
-        await message.answer(f"⚠️ ارسال فاکتور به پیویِ @{username} شکست خورد.")
     else:
-        await message.answer("⚠️ فاکتور ارسال نشد.")
+        await message.answer(
+            f"⚠️ نتونستیم به پیویِ @{username} پیام بدیم (احتمالاً ربات رو بلاک کرده یا هیچ‌وقت استارت نزده)."
+        )

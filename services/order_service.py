@@ -375,6 +375,7 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
                 o.stage = STAGE_INVOICE_SENT
                 o.card_id = card_id
                 o.invoice_message_id = sent.message_id
+                o.invoiced_amount = i["toman_price"]
                 invoiced.append(o)
 
         await session.commit()
@@ -577,3 +578,137 @@ async def mark_orders_paid(order_ids: list[int]) -> list[Order]:
         for o in updated:
             await session.refresh(o)
         return updated
+
+
+# ==================== فاکتورهای پرداخت‌نشده (منتظر رسید) و جریمه ====================
+
+async def get_unpaid_invoice_groups() -> list[dict]:
+    """
+    سفارش‌های فعالی که هنوز پول‌شون قطعی نشده رو بر اساس (کاربر، آیدی پیامِ فاکتور)
+    گروه‌بندی می‌کنه - چون معمولاً چند سفارش با یک فاکتورِ واحد ارسال میشن. دو حالت
+    اینجا «پرداخت‌نشده» حساب میشه:
+      ۱) فاکتور ارسال شده ولی هنوز هیچ رسیدی براش نیومده (stage == STAGE_INVOICE_SENT)
+      ۲) رسیدش ارسال شده ولی توسط تیم کارت رد شده (stage == STAGE_RECEIPT_SENT و payment_mark == 'rejected')
+
+    هر آیتم خروجی: {user_id, invoice_message_id, orders, total, rejected}
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order)
+            .where(
+                Order.status == "active",
+                (Order.stage == STAGE_INVOICE_SENT)
+                | ((Order.stage == STAGE_RECEIPT_SENT) & (Order.payment_mark == "rejected")),
+            )
+            .order_by(Order.user_id, Order.invoice_message_id, Order.id)
+        )
+        orders = list(result.scalars().all())
+
+    groups: dict[tuple[int, int | None], list[Order]] = {}
+    for o in orders:
+        key = (o.user_id, o.invoice_message_id)
+        groups.setdefault(key, []).append(o)
+
+    result_list = []
+    for (user_id, invoice_message_id), group_orders in groups.items():
+        total = sum((o.invoiced_amount or 0) + (o.penalty_amount or 0) for o in group_orders)
+        rejected = any(o.payment_mark == "rejected" for o in group_orders)
+        result_list.append(
+            {
+                "user_id": user_id,
+                "invoice_message_id": invoice_message_id,
+                "orders": group_orders,
+                "total": total,
+                "rejected": rejected,
+            }
+        )
+
+    result_list.sort(key=lambda g: max(o.id for o in g["orders"]), reverse=True)
+    return result_list
+
+
+async def get_invoice_group(user_id: int, invoice_message_id: int) -> dict | None:
+    for group in await get_unpaid_invoice_groups():
+        if group["user_id"] == user_id and group["invoice_message_id"] == invoice_message_id:
+            return group
+    return None
+
+
+async def apply_penalty_and_resend_invoice(
+    user_id: int, invoice_message_id: int, penalty_amount: float, bot
+) -> dict:
+    """
+    یک جریمه به فاکتورِ پرداخت‌نشده‌ی این کاربر اضافه می‌کنه: فاکتور قبلی (در صورت
+    امکان) از پیویش پاک میشه و یک فاکتور جدید، با احتساب جریمه، جایگزینش میشه.
+
+    خروجی: {ok, total} یا {ok: False, reason}.
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order).where(
+                Order.status == "active",
+                Order.user_id == user_id,
+                Order.invoice_message_id == invoice_message_id,
+                (Order.stage == STAGE_INVOICE_SENT)
+                | ((Order.stage == STAGE_RECEIPT_SENT) & (Order.payment_mark == "rejected")),
+            )
+        )
+        orders = list(result.scalars().all())
+        if not orders:
+            return {"ok": False, "reason": "not_found"}
+
+        card = await session.get(PaymentCard, orders[0].card_id) if orders[0].card_id else None
+
+        # جریمه رو (جمع‌شونده با جریمه‌های قبلی همین فاکتور) روی اولین سفارشِ
+        # گروه ذخیره می‌کنیم؛ محاسبه‌ی مبلغ کل از مجموع همه‌ی سفارش‌های گروه انجام میشه
+        orders[0].penalty_amount = (orders[0].penalty_amount or 0) + penalty_amount
+
+        products_cache: dict[int, Product | None] = {}
+        lines = ["🧾 <b>فاکتور خرید (اصلاح‌شده)</b>", ""]
+        subtotal = 0.0
+        for o in orders:
+            if o.product_id not in products_cache:
+                products_cache[o.product_id] = await session.get(Product, o.product_id)
+            product = products_cache[o.product_id]
+            amount = o.invoiced_amount or 0
+            subtotal += amount
+            title = product.title if product else "کالا"
+            lines.append(f"• {title} — {amount:,.0f} تومان")
+
+        total_penalty = sum(o.penalty_amount or 0 for o in orders)
+        if total_penalty:
+            lines.append(f"• ⚠️ جریمه — {total_penalty:,.0f} تومان")
+
+        total = subtotal + total_penalty
+        lines += ["", f"💰 مبلغ قابل پرداخت: {total:,.0f} تومان"]
+        if card:
+            lines.append("")
+            lines.append(f"💳 شماره کارت: <code>{card.card_number}</code>")
+            if card.holder_name:
+                lines.append(f"👤 به نام: {card.holder_name}")
+        lines += ["", "✅ بعد از واریز، لطفاً عکسِ رسید رو دقیقاً روی همین پیام Reply کنید و بفرستید."]
+        text = "\n".join(lines)
+
+        try:
+            await bot.delete_message(user_id, invoice_message_id)
+        except Exception:
+            logger.warning(
+                "حذف فاکتور قدیمی (user_id=%s, message_id=%s) ممکن نشد؛ فاکتور جدید همچنان ارسال میشه",
+                user_id,
+                invoice_message_id,
+            )
+
+        try:
+            sent = await bot.send_message(user_id, text, parse_mode="HTML")
+        except Exception:
+            logger.exception("ارسال فاکتورِ اصلاح‌شده به user_id=%s شکست خورد", user_id)
+            await session.commit()
+            return {"ok": False, "reason": "send_failed"}
+
+        for o in orders:
+            o.invoice_message_id = sent.message_id
+            o.stage = STAGE_INVOICE_SENT
+            o.payment_mark = None
+
+        await session.commit()
+        return {"ok": True, "total": total}

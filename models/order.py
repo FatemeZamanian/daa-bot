@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, BigInteger, String, ForeignKey, DateTime
+from sqlalchemy import Column, Integer, BigInteger, String, ForeignKey, DateTime, Float
 from sqlalchemy.sql import func
 
 from db import Base
@@ -36,5 +36,11 @@ class Order(Base):
     confirm_message_id = Column(Integer, nullable=True)
     # None (هنوز مشخص نشده) | verified (تیک خورده) | rejected (ضربدر خورده)
     payment_mark = Column(String(20), nullable=True)
+
+    # مبلغ به تومان که موقع صدور فاکتور برای همین سفارش محاسبه و ذخیره شد (برای
+    # اینکه بعداً، حتی اگه نرخ ارز عوض بشه، مبلغ فاکتورِ قدیمی درست نمایش داده بشه)
+    invoiced_amount = Column(Float, nullable=True)
+    # مجموع جریمه‌ای که ادمین از «فاکتورهای پرداخت‌نشده» روی این سفارش اعمال کرده
+    penalty_amount = Column(Float, nullable=False, default=0)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

@@ -14,7 +14,7 @@ async_session = async_sessionmaker(engine, expire_on_commit=False)
 
 async def init_db():
     # ایمپورت مدل‌ها قبل از ساخت جدول‌ها ضروریه تا SQLAlchemy اونا رو بشناسه
-    from models import product, order, user, exchange_rate, payment_card  # noqa: F401
+    from models import product, order, user, exchange_rate, payment_card, shipping_cost  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -97,6 +97,12 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE orders ALTER COLUMN user_id TYPE BIGINT"
         )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS invoiced_amount DOUBLE PRECISION"
+        )
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS penalty_amount DOUBLE PRECISION NOT NULL DEFAULT 0"
+        )
         return
 
     if engine.dialect.name != "sqlite":
@@ -118,3 +124,9 @@ async def _ensure_orders_columns(conn) -> None:
         await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN confirm_message_id INTEGER")
     if "payment_mark" not in columns:
         await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN payment_mark VARCHAR(20)")
+    if "invoiced_amount" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE orders ADD COLUMN invoiced_amount FLOAT")
+    if "penalty_amount" not in columns:
+        await conn.exec_driver_sql(
+            "ALTER TABLE orders ADD COLUMN penalty_amount FLOAT NOT NULL DEFAULT 0"
+        )

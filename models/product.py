@@ -21,6 +21,9 @@ class Product(Base):
     # تو گروه پست نمیشن و چون خودشون در لحظه‌ی ساخت تایید و فاکتور میشن، نباید تو
     # لیست تایید عادیِ ادمین نشون داده بشن
     is_misc = Column(Boolean, nullable=False, default=False)
+    # فقط برای محصولاتِ باربری و هزینه‌ی ارسال (نه فاکتورِ دستیِ کالای فروشگاه)
+    # - این‌ها هیچ‌وقت نباید به کانال تاییدِ محصولات پست بشن
+    is_freight = Column(Boolean, nullable=False, default=False)
 
     # لیست file_id عکس‌های تلگرام به صورت JSON
     images = Column(Text, nullable=True)

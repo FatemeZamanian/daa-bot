@@ -350,15 +350,16 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
             text = "\n".join(lines)
 
             photo_id = None
-            if len(items) == 1:
-                import json as _json
+            import json as _json
 
+            for i in items:
                 try:
-                    images = _json.loads(items[0]["product"].images) if items[0]["product"].images else []
+                    images = _json.loads(i["product"].images) if i["product"].images else []
                 except Exception:
                     images = []
                 if images:
                     photo_id = images[0]
+                    break
 
             try:
                 if photo_id:
@@ -447,7 +448,10 @@ async def _post_confirmations_by_product(invoiced_orders: list[Order], bot) -> N
     async with async_session() as session:
         for product_id, orders in by_product.items():
             product = await session.get(Product, product_id)
-            if product is None:
+            if product is None or product.is_freight:
+                # فقط باربری و هزینه‌ی ارسال (is_freight=True) نباید به کانال تاییدِ
+                # محصولات پست بشن؛ فاکتورهای دستیِ کالای فروشگاه (is_misc ولی نه
+                # is_freight) چون خودِ فروشگاه تهیه‌شون کرده، باید مثل بقیه پست بشن
                 continue
 
             caption = _build_confirm_caption(product, orders)

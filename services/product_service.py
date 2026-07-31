@@ -69,6 +69,7 @@ async def create_product(
     sizes: list[str] | None = None,
     card_id: int | None = None,
     is_misc: bool = False,
+    is_freight: bool = False,
     scheduled_at: datetime | None = None,
     expires_at: datetime | None = None,
 ) -> Product:
@@ -84,6 +85,7 @@ async def create_product(
             sizes=json.dumps(sizes) if sizes else None,
             card_id=card_id,
             is_misc=is_misc,
+            is_freight=is_freight,
             scheduled_at=scheduled_at,
             expires_at=expires_at,
         )

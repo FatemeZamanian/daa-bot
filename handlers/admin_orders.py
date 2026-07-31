@@ -480,6 +480,14 @@ async def cancel_confirm_rate(message: Message, state: FSMContext):
 
 @router.message(F.text == "🧾 ارسال فاکتور")
 async def send_invoice_start(message: Message, state: FSMContext):
+    from services import rate_service
+
+    rates = await rate_service.get_all_rates()
+    await message.answer(
+        "⚠️ یادت نره! قبل از صدور فاکتور، نرخ ارزها رو چک کن:\n\n"
+        + rate_service.format_rates_message(rates)
+    )
+
     await state.clear()
     await state.set_state(SendInvoice.photo)
     await message.answer(
@@ -674,6 +682,14 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
 
 @router.message(F.text == "🚛 ارسال باربری")
 async def freight_start(message: Message, state: FSMContext):
+    from services import rate_service
+
+    rates = await rate_service.get_all_rates()
+    await message.answer(
+        "⚠️ یادت نره! قبل از صدور فاکتور باربری، نرخ ارزها رو چک کن:\n\n"
+        + rate_service.format_rates_message(rates)
+    )
+
     await state.clear()
     await state.set_state(FreightInvoice.photo)
     await message.answer(
@@ -765,6 +781,7 @@ async def freight_username(message: Message, state: FSMContext):
         images=[data["image"]],
         card_id=data["card_id"],
         is_misc=True,
+        is_freight=True,
     )
 
     order, order_status = await order_service.create_order(

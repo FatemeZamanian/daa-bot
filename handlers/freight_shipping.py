@@ -75,6 +75,7 @@ async def finalize_freight_invoice(bot, freight_order, method_label: str, shippi
         images=images,
         card_id=product.card_id if product else None,
         is_misc=True,
+        is_freight=True,
     )
     shipping_order, _ = await order_service.create_order(
         product_id=shipping_product.id,

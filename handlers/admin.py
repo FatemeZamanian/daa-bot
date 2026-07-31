@@ -14,6 +14,13 @@ router.message.filter(F.chat.type == "private")
 async def add_product_start(message: Message, state: FSMContext):
     # ایمپورت داخل تابع برای جلوگیری از import چرخشی با ماژول products
     from handlers.products import AddProduct
+    from services import rate_service
+
+    rates = await rate_service.get_all_rates()
+    await message.answer(
+        "⚠️ یادت نره! قبل از قیمت‌گذاری، نرخ ارزها رو چک کن:\n\n"
+        + rate_service.format_rates_message(rates)
+    )
 
     await state.clear()
     await state.set_state(AddProduct.title)

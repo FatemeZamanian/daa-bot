@@ -23,11 +23,16 @@ def _group_key(group: dict) -> str:
     return f"{group['user_id']}:{group['invoice_message_id']}"
 
 
+def _group_ref(group: dict) -> int:
+    """یک شناسه‌ی یکتا و پایدار برای این فاکتور، برای جلوگیری از اشتباه گرفتنِ دو فاکتور مختلف."""
+    return min(o.id for o in group["orders"])
+
+
 def _group_label(group: dict) -> str:
     first = group["orders"][0]
     who = f"@{first.username}" if first.username else (first.full_name or "کاربر ناشناس")
     mark = "❌ " if group.get("rejected") else ""
-    return f"{mark}{who} — {group['total']:,.0f} تومان"
+    return f"{mark}#{_group_ref(group)} — {who} — {group['total']:,.0f} تومان"
 
 
 def _list_keyboard(groups: list[dict]) -> InlineKeyboardMarkup:
@@ -51,9 +56,9 @@ def _detail_keyboard(group: dict) -> InlineKeyboardMarkup:
 async def _detail_text(group: dict) -> str:
     first = group["orders"][0]
     who = f"@{first.username}" if first.username else (first.full_name or "کاربر ناشناس")
-    header = "🧾 <b>فاکتورِ پرداخت‌نشده</b>"
+    header = f"🧾 <b>فاکتورِ پرداخت‌نشده #{_group_ref(group)}</b>"
     if group.get("rejected"):
-        header = "🧾 <b>فاکتورِ پرداخت‌نشده</b>\n❌ رسیدِ این فاکتور رد شده"
+        header += "\n❌ رسیدِ این فاکتور رد شده"
     lines = [header, f"👤 {who}", ""]
 
     for o in group["orders"]:
@@ -129,10 +134,13 @@ async def ask_penalty_amount(callback: CallbackQuery, state: FSMContext):
         await callback.answer("این فاکتور دیگه در دسترس نیست (شاید همین الان پرداخت شد).", show_alert=True)
         return
 
+    first = group["orders"][0]
+    who_label = f"@{first.username}" if first.username else (first.full_name or f"آیدی {user_id}")
+
     await state.set_state(ApplyPenalty.amount)
-    await state.update_data(user_id=int(user_id), invoice_message_id=int(invoice_message_id))
+    await state.update_data(user_id=int(user_id), invoice_message_id=int(invoice_message_id), who_label=who_label)
     await callback.message.answer(
-        "💰 مبلغ جریمه رو به تومان بفرستید (فقط عدد، مثلاً 50000):"
+        f"💰 مبلغ جریمه برای فاکتورِ #{_group_ref(group)} ({who_label}) رو به تومان بفرستید (فقط عدد، مثلاً 50000):"
     )
     await callback.answer()
 
@@ -148,6 +156,8 @@ async def apply_penalty_amount(message: Message, state: FSMContext):
     data = await state.get_data()
     await state.clear()
 
+    who = data.get("who_label", f"آیدی {data['user_id']}")
+
     result = await order_service.apply_penalty_and_resend_invoice(
         data["user_id"], data["invoice_message_id"], penalty, message.bot
     )
@@ -158,14 +168,14 @@ async def apply_penalty_amount(message: Message, state: FSMContext):
             await message.answer("این فاکتور دیگه پیدا نشد (شاید همین الان پرداخت شد).", reply_markup=admin_main_menu())
         else:
             await message.answer(
-                "⚠️ جریمه ثبت شد ولی ارسال فاکتورِ جدید به پیویِ کاربر شکست خورد "
+                f"⚠️ جریمه برای {who} ثبت شد ولی ارسال فاکتورِ جدید به پیویش شکست خورد "
                 "(احتمالاً کاربر ربات رو بلاک کرده).",
                 reply_markup=admin_main_menu(),
             )
         return
 
     await message.answer(
-        f"✅ جریمه اعمال شد. فاکتورِ قبلی حذف شد و فاکتورِ جدید با مبلغ کلِ "
-        f"{result['total']:,.0f} تومان برای کاربر ارسال شد.",
+        f"✅ جریمه برای {who} اعمال شد. فاکتورِ قبلی حذف شد و فاکتورِ جدید با مبلغ کلِ "
+        f"{result['total']:,.0f} تومان براش ارسال شد.",
         reply_markup=admin_main_menu(),
     )

@@ -12,5 +12,6 @@ def admin_main_menu() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="💳 کارت‌ها"), KeyboardButton(text="➕ افزودن کارت")],
         [KeyboardButton(text="💱 نرخ ارز")],
         [KeyboardButton(text="📮 هزینه ارسال (پست/ماهکس)")],
+        [KeyboardButton(text="📊 گزارش‌گیری")],
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)

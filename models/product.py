@@ -24,6 +24,9 @@ class Product(Base):
     # فقط برای محصولاتِ باربری و هزینه‌ی ارسال (نه فاکتورِ دستیِ کالای فروشگاه)
     # - این‌ها هیچ‌وقت نباید به کانال تاییدِ محصولات پست بشن
     is_freight = Column(Boolean, nullable=False, default=False)
+    # اگه True باشه، حتی اگه محصول پست‌شده و مهلتش نگذشته، دکمه‌ی سفارش نشون داده
+    # نمیشه و کاربر نمی‌تونه سفارش جدید ثبت کنه - سوییچِ دستیِ ادمین (مستقل از انقضا)
+    order_disabled = Column(Boolean, nullable=False, default=False)
 
     # لیست file_id عکس‌های تلگرام به صورت JSON
     images = Column(Text, nullable=True)

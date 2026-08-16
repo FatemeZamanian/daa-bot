@@ -52,6 +52,9 @@ async def _ensure_products_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS is_freight BOOLEAN NOT NULL DEFAULT FALSE"
         )
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS order_disabled BOOLEAN NOT NULL DEFAULT FALSE"
+        )
         return
 
     if engine.dialect.name != "sqlite":
@@ -76,6 +79,10 @@ async def _ensure_products_columns(conn) -> None:
     if "is_freight" not in columns:
         await conn.exec_driver_sql(
             "ALTER TABLE products ADD COLUMN is_freight BOOLEAN NOT NULL DEFAULT 0"
+        )
+    if "order_disabled" not in columns:
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN order_disabled BOOLEAN NOT NULL DEFAULT 0"
         )
 
 

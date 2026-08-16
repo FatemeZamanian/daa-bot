@@ -129,6 +129,11 @@ async def format_product_admin(product: Product) -> str:
     lines.append(f"💰 قیمت: {product.price:,.0f} {product.currency}")
     if product.max_orders:
         lines.append(f"👥 ظرفیت: {product.max_orders} نفر")
+    else:
+        lines.append("👥 ظرفیت: نامحدود")
+    lines.append(
+        "⛔ سفارش: غیرفعال‌شده توسط ادمین" if product.order_disabled else "✅ سفارش: فعال"
+    )
     colors = get_colors(product)
     sizes = get_sizes(product)
     lines.append(f"🎨 رنگ‌ها: {', '.join(colors) if colors else '—'}")
@@ -164,6 +169,17 @@ async def get_all_products() -> list[Product]:
     async with async_session() as session:
         result = await session.execute(select(Product).order_by(Product.id.desc()))
         return list(result.scalars().all())
+
+
+async def get_live_products() -> list[Product]:
+    """محصولاتی که پست شده‌اند و هنوز (از نظر زمانی) منقضی نشده‌اند - صرف‌نظر از
+    غیرفعال‌بودنِ دستی یا تمام‌شدنِ ظرفیت؛ برای پنل «محصولات فعال» ادمین استفاده می‌شود."""
+    async with async_session() as session:
+        result = await session.execute(
+            select(Product).where(Product.posted.is_(True)).order_by(Product.id.desc())
+        )
+        products = list(result.scalars().all())
+    return [p for p in products if not is_expired(p)]
 
 
 async def get_posted_products() -> list[Product]:
@@ -266,6 +282,12 @@ async def build_caption(product: Product, buyers: list[str] | None = None) -> st
             lines.append("")
             lines.append("✅ <b>سفارش‌دهندگان:</b>")
             lines.extend(buyers)
+    elif product.order_disabled:
+        lines.append("⛔ ثبت سفارش برای این محصول موقتاً غیرفعال شده است.")
+        if buyers:
+            lines.append("")
+            lines.append("✅ <b>سفارش‌دهندگان:</b>")
+            lines.extend(buyers)
     elif buyers:
         lines.append("✅ <b>سفارش‌دهندگان:</b>")
         lines.extend(buyers)
@@ -293,8 +315,8 @@ async def build_caption_with_buyers(product: Product) -> str:
     return await build_caption(product, buyers)
 
 def order_keyboard_for_product(product: Product):
-    """کیبورد سفارش؛ اگر مهلت گذشته باشد None برمی‌گرداند تا دکمه‌ها حذف شوند."""
-    if is_expired(product):
+    """کیبورد سفارش؛ اگر مهلت گذشته یا سفارش‌گیری توسط ادمین غیرفعال شده باشه، None برمی‌گرداند تا دکمه‌ها حذف شوند."""
+    if is_expired(product) or product.order_disabled:
         return None
     from keyboards.orders import product_order_keyboard
 

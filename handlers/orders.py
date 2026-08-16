@@ -88,6 +88,11 @@ async def order_combo_selected(callback: CallbackQuery):
         await refresh_product_message(callback.bot, product_id)
         return
 
+    if product.order_disabled:
+        await callback.answer("⛔ ثبت سفارش این محصول موقتاً غیرفعال شده است.", show_alert=True)
+        await refresh_product_message(callback.bot, product_id)
+        return
+
     if await order_service.is_sold_out(product_id):
         await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
         return
@@ -139,6 +144,9 @@ async def order_combo_selected(callback: CallbackQuery):
         await callback.answer(msg, show_alert=True)
     elif status == "expired":
         await callback.answer("⛔ مهلت ثبت سفارش این محصول به پایان رسیده است.", show_alert=True)
+        await refresh_product_message(callback.bot, product_id)
+    elif status == "disabled":
+        await callback.answer("⛔ ثبت سفارش این محصول موقتاً غیرفعال شده است.", show_alert=True)
         await refresh_product_message(callback.bot, product_id)
     elif status == "sold_out":
         await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)

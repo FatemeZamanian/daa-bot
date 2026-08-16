@@ -53,6 +53,19 @@ def edit_products_keyboard(products, *, callback_prefix: str = "edit_product") -
     )
 
 
+def active_product_panel_keyboard(product_id: int, *, order_disabled: bool) -> InlineKeyboardMarkup:
+    """پنل مدیریت سریع یک محصول فعال: غیرفعال/فعال‌کردن سفارش، تغییر انقضا، تغییر ظرفیت."""
+    toggle_text = "✅ فعال کردن سفارش" if order_disabled else "⛔ غیرفعال کردن سفارش"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=toggle_text, callback_data=f"active_toggle:{product_id}")],
+            [InlineKeyboardButton(text="⏰ تغییر مهلت سفارش", callback_data=f"active_expires:{product_id}")],
+            [InlineKeyboardButton(text="👥 تغییر تعداد مجاز", callback_data=f"active_capacity:{product_id}")],
+            [InlineKeyboardButton(text="🔙 بازگشت به لیست", callback_data="active_back_list")],
+        ]
+    )
+
+
 def edit_fields_keyboard(product_id: int, *, posted: bool) -> InlineKeyboardMarkup:
     rows = [
         [

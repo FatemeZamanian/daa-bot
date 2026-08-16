@@ -9,7 +9,7 @@ from config import BOT_TOKEN
 from db import init_db
 from services import product_service, scheduler
 
-from handlers import start, common, admin as admin_handlers, cards, products, admin_orders, unpaid_invoices, shipping_settings, freight_shipping, orders, rates, customer, receipt_verification, reports
+from handlers import start, common, admin as admin_handlers, admin_menu, cards, products, active_products, admin_orders, unpaid_invoices, shipping_settings, freight_shipping, orders, rates, customer, receipt_verification, reports, pack_invoice
 
 
 async def main():
@@ -24,9 +24,12 @@ async def main():
     dp.include_router(start.router)
     dp.include_router(common.router)
     dp.include_router(admin_handlers.router)
+    dp.include_router(admin_menu.router)
     dp.include_router(cards.router)
     dp.include_router(products.router)
+    dp.include_router(active_products.router)
     dp.include_router(admin_orders.router)
+    dp.include_router(pack_invoice.router)
     dp.include_router(unpaid_invoices.router)
     dp.include_router(shipping_settings.router)
     dp.include_router(freight_shipping.router)

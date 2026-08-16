@@ -81,6 +81,9 @@ async def create_order(
         if product_is_expired(product):
             return None, "expired"
 
+        if product.order_disabled:
+            return None, "disabled"
+
         active_orders_count = await session.scalar(
             select(func.count())
             .select_from(Order)

@@ -478,7 +478,7 @@ async def cancel_confirm_rate(message: Message, state: FSMContext):
 
 # ==================== ارسال فاکتور (محصول موجود یا کالای متفرقه، با ارز و نرخ) ====================
 
-@router.message(F.text == "🧾 ارسال فاکتور")
+@router.message(F.text == "📦 فاکتور برای محصول")
 async def send_invoice_start(message: Message, state: FSMContext):
     from services import rate_service
 

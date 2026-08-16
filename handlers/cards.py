@@ -42,7 +42,7 @@ def _extract_forwarded_chat_id(message: Message) -> int | None:
     return None
 
 
-@router.message(F.text == "💳 کارت‌ها")
+@router.message(F.text == "💳 لیست کارت‌ها")
 async def list_cards(message: Message):
     cards = await card_service.get_all_cards()
     if not cards:

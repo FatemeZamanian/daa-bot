@@ -178,13 +178,17 @@ async def pack_invoice_usernames(message: Message, state: FSMContext):
     data = await state.get_data()
 
     from services import user_service
+    from config import ADMIN_IDS
 
     resolved: list[tuple[str, int, str | None]] = []  # (username, user_id, full_name)
     not_found = []
+    admin_blocked = []
     for u in usernames:
         bot_user = await user_service.find_by_username(u)
         if bot_user is None:
             not_found.append(u)
+        elif bot_user.user_id in ADMIN_IDS:
+            admin_blocked.append(bot_user.username or u)
         else:
             resolved.append((bot_user.username or u, bot_user.user_id, bot_user.full_name))
 
@@ -214,6 +218,8 @@ async def pack_invoice_usernames(message: Message, state: FSMContext):
     order_ids.extend(new_order_ids)
     not_found_all = data.get("not_found", [])
     not_found_all.extend(not_found)
+    admin_blocked_all = data.get("admin_blocked", [])
+    admin_blocked_all.extend(admin_blocked)
     items_count = data.get("items_count", 0) + 1
 
     # فقط کلیدهای انباشتی + واحد ارزیِ پک (که برای کل پک ثابته) رو نگه می‌داریم؛
@@ -222,6 +228,7 @@ async def pack_invoice_usernames(message: Message, state: FSMContext):
         {
             "order_ids": order_ids,
             "not_found": not_found_all,
+            "admin_blocked": admin_blocked_all,
             "items_count": items_count,
             "currency": data["currency"],
         }
@@ -230,6 +237,8 @@ async def pack_invoice_usernames(message: Message, state: FSMContext):
     summary = f"✅ آیتم شماره {items_count} ثبت شد ({len(new_order_ids)} نفر)."
     if not_found:
         summary += "\n⚠️ پیدا نشدن: " + ", ".join(f"@{u}" for u in not_found)
+    if admin_blocked:
+        summary += "\n⛔ حساب ادمین بودن (فاکتور نگرفتن): " + ", ".join(f"@{u}" for u in admin_blocked)
 
     await message.answer(summary, reply_markup=_next_or_finish_keyboard())
 
@@ -247,6 +256,7 @@ async def pack_invoice_finish(callback: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     order_ids = data.get("order_ids", [])
     not_found_all = data.get("not_found", [])
+    admin_blocked_all = data.get("admin_blocked", [])
     items_count = data.get("items_count", 0)
     await state.clear()
 
@@ -267,6 +277,11 @@ async def pack_invoice_finish(callback: CallbackQuery, state: FSMContext):
         lines.append(
             f"⚠️ {len(not_found_all)} یوزرنیم پیدا نشد (احتمالاً /start نزدن): "
             + ", ".join(f"@{u}" for u in not_found_all)
+        )
+    if admin_blocked_all:
+        lines.append(
+            f"⛔ {len(admin_blocked_all)} یوزرنیم حساب ادمین بودن و فاکتور نگرفتن: "
+            + ", ".join(f"@{u}" for u in admin_blocked_all)
         )
     if result["skipped_no_card"]:
         lines.append(f"⚠️ {len(result['skipped_no_card'])} سفارش بدون کارتِ مشخص‌شده رد شدن.")

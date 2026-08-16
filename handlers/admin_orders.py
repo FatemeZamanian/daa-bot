@@ -614,21 +614,28 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
     await state.clear()
 
     from services import user_service
+    from config import ADMIN_IDS
 
     resolved: list[tuple[str, int, str | None]] = []  # (username, user_id, full_name)
     not_found = []
+    admin_blocked = []
     for u in usernames:
         bot_user = await user_service.find_by_username(u)
         if bot_user is None:
             not_found.append(u)
+        elif bot_user.user_id in ADMIN_IDS:
+            admin_blocked.append(bot_user.username or u)
         else:
             resolved.append((bot_user.username or u, bot_user.user_id, bot_user.full_name))
 
     if not resolved:
-        await message.answer(
+        msg = (
             "هیچ‌کدوم از این یوزرنیم‌ها تو کاربرای شناخته‌شده‌ی بات پیدا نشدن "
             "(یعنی هنوز /start نزدن یا یوزرنیمشون اشتباهه)."
         )
+        if admin_blocked:
+            msg += "\n⛔ این‌ها هم حساب ادمین هستن و فاکتور نمی‌گیرن: " + ", ".join(f"@{u}" for u in admin_blocked)
+        await message.answer(msg)
         return
 
     product = await product_service.create_product(
@@ -663,6 +670,11 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
         lines.append(
             f"⚠️ {len(not_found)} یوزرنیم پیدا نشد (احتمالاً /start نزدن): "
             + ", ".join(f"@{u}" for u in not_found)
+        )
+    if admin_blocked:
+        lines.append(
+            f"⛔ {len(admin_blocked)} یوزرنیم حساب ادمین بودن و فاکتور نگرفتن: "
+            + ", ".join(f"@{u}" for u in admin_blocked)
         )
     if result["skipped_no_profile"]:
         lines.append(

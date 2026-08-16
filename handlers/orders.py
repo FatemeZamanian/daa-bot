@@ -78,6 +78,15 @@ async def order_combo_selected(callback: CallbackQuery):
     _, _, product_id, color_idx, size_idx = callback.data.split(":")
     product_id = int(product_id)
 
+    from config import ADMIN_IDS
+
+    if callback.from_user.id in ADMIN_IDS:
+        await callback.answer(
+            "⛔ حساب‌های ادمین نمی‌تونن سفارش ثبت کنن (برای جلوگیری از تداخل با کارهای مدیریتی).",
+            show_alert=True,
+        )
+        return
+
     product = await product_service.get_product(product_id)
     if not product:
         await callback.answer("این محصول دیگر موجود نیست.", show_alert=True)
@@ -148,6 +157,11 @@ async def order_combo_selected(callback: CallbackQuery):
     elif status == "disabled":
         await callback.answer("⛔ ثبت سفارش این محصول موقتاً غیرفعال شده است.", show_alert=True)
         await refresh_product_message(callback.bot, product_id)
+    elif status == "admin":
+        await callback.answer(
+            "⛔ حساب‌های ادمین نمی‌تونن سفارش ثبت کنن (برای جلوگیری از تداخل با کارهای مدیریتی).",
+            show_alert=True,
+        )
     elif status == "sold_out":
         await callback.answer("⛔ این محصول تمام شده است.", show_alert=True)
     else:

@@ -1,9 +1,14 @@
 """
 صدور فاکتور برای کالاهای داخل یک «پک».
 
-فلو: به ازای هر آیتمِ پک، مشخصاتش (عکس، عنوان، ارز/قیمت، نرخ در صورت نیاز،
-کارت) گرفته میشه، بعد لیست یوزرنیم‌هایی که این آیتم رو سفارش دادن. بعد از هر
-آیتم، ادمین انتخاب می‌کنه «➕ آیتم بعدی» یا «✅ پایان و صدور فاکتور».
+واحد ارزیِ همه‌ی آیتم‌های یک پک یکسانه، پس فقط یک‌بار در ابتدای کار پرسیده
+میشه. نرخِ تبدیل هم دیگه دستی پرسیده نمیشه - همون نرخِ ذخیره‌شده‌ی فعلی (بخش
+«💱 نرخ ارز») استفاده میشه؛ فقط قبل از شروع، نرخ فعلی به ادمین یادآوری میشه
+تا در صورت نیاز اول بره آپدیتش کنه.
+
+فلو: انتخاب واحد ارزی پک -> به ازای هر آیتم: عکس، عنوان، قیمت (به همون واحد)،
+کارت -> لیست یوزرنیم‌هایی که این آیتم رو سفارش دادن. بعد از هر آیتم، ادمین
+انتخاب می‌کنه «➕ آیتم بعدی» یا «✅ پایان و صدور فاکتور».
 
 موقع پایان، سفارش‌های همه‌ی آیتم‌های جمع‌شده با هم به‌عنوان یک دسته به
 order_service.confirm_orders_and_invoice داده میشه؛ چون اون تابع سفارش‌ها رو
@@ -28,11 +33,10 @@ router.callback_query.filter(F.message.chat.type == "private")
 
 
 class PackInvoice(StatesGroup):
+    currency = State()
     photo = State()
     title = State()
-    currency = State()
     price = State()
-    rate = State()
     card = State()
     usernames = State()
 
@@ -52,17 +56,49 @@ async def pack_invoice_start(message: Message, state: FSMContext):
 
     rates = await rate_service.get_all_rates()
     await message.answer(
-        "⚠️ یادت نره! قبل از صدور فاکتور، نرخ ارزها رو چک کن:\n\n"
+        "⚠️ یادت نره! قبل از صدور فاکتور، نرخ ارزها رو چک کن (اگه نیاز به آپدیت "
+        "داره، اول از «💱 نرخ ارز» بروزش کن، چون همینجا از همین نرخ‌ها استفاده میشه):\n\n"
         + rate_service.format_rates_message(rates)
     )
 
     await state.clear()
     await state.update_data(order_ids=[], not_found=[], items_count=0)
-    await state.set_state(PackInvoice.photo)
-    await message.answer(
-        "🎁 شروع صدور فاکتور پک.\n\nیک عکس برای آیتمِ اول بفرست.\n"
-        "(هر زمان خواستید /cancel رو بزنید تا کل پک لغو بشه)"
+    await state.set_state(PackInvoice.currency)
+
+    from keyboards.products import CURRENCIES
+
+    rows = [[InlineKeyboardButton(text=c, callback_data=f"pack_invoice_currency:{c}")] for c in CURRENCIES]
+    rows.append(
+        [InlineKeyboardButton(text="تومان (بدون نیاز به نرخ ارز)", callback_data="pack_invoice_currency:تومان")]
     )
+    await message.answer(
+        "🎁 شروع صدور فاکتور پک.\n\nواحد ارزیِ همه‌ی آیتم‌های این پک چیه؟",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.callback_query(PackInvoice.currency, F.data.startswith("pack_invoice_currency:"))
+async def pack_invoice_currency(callback: CallbackQuery, state: FSMContext):
+    currency = callback.data.split(":", 1)[1]
+    await state.update_data(currency=currency)
+
+    text = f"✅ واحد ارزیِ پک: {currency}"
+    if currency != "تومان":
+        from services import rate_service
+
+        rate = await rate_service.get_rate(currency)
+        if rate:
+            text += f"\nنرخ فعلی: هر {currency} = {rate:,.0f} تومان"
+        else:
+            text += (
+                f"\n⚠️ برای «{currency}» هیچ نرخی ثبت نشده! اول از «💱 نرخ ارز» یه نرخ "
+                "براش ثبت کن، وگرنه سفارش‌های این پک موقع صدور فاکتور رد میشن."
+            )
+
+    await callback.message.edit_text(text)
+    await state.set_state(PackInvoice.photo)
+    await callback.message.answer("یک عکس برای آیتمِ اول بفرست.\n(هر زمان خواستید /cancel رو بزنید تا کل پک لغو بشه)")
+    await callback.answer()
 
 
 @router.message(PackInvoice.photo, F.photo)
@@ -80,29 +116,10 @@ async def pack_invoice_photo_invalid(message: Message):
 
 @router.message(PackInvoice.title)
 async def pack_invoice_title(message: Message, state: FSMContext):
+    data = await state.get_data()
     await state.update_data(title=message.text.strip())
-    await state.set_state(PackInvoice.currency)
-
-    from keyboards.products import CURRENCIES
-
-    rows = [[InlineKeyboardButton(text=c, callback_data=f"pack_invoice_currency:{c}")] for c in CURRENCIES]
-    rows.append(
-        [InlineKeyboardButton(text="تومان (بدون نیاز به نرخ ارز)", callback_data="pack_invoice_currency:تومان")]
-    )
-    await message.answer(
-        "واحد ارزیِ قیمتِ این آیتم رو انتخاب کن:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
-    )
-
-
-@router.callback_query(PackInvoice.currency, F.data.startswith("pack_invoice_currency:"))
-async def pack_invoice_currency(callback: CallbackQuery, state: FSMContext):
-    currency = callback.data.split(":", 1)[1]
-    await state.update_data(currency=currency)
     await state.set_state(PackInvoice.price)
-    await callback.message.edit_text(f"✅ واحد ارزی: {currency}")
-    await callback.message.answer(f"قیمتِ این آیتم رو به {currency} بفرست (فقط عدد):")
-    await callback.answer()
+    await message.answer(f"قیمتِ این آیتم رو به {data['currency']} بفرست (فقط عدد):")
 
 
 @router.message(PackInvoice.price)
@@ -114,38 +131,7 @@ async def pack_invoice_price(message: Message, state: FSMContext):
         await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
         return
 
-    data = await state.get_data()
     await state.update_data(price=price)
-
-    if data["currency"] == "تومان":
-        await _ask_pack_invoice_card(message, state)
-        return
-
-    await state.set_state(PackInvoice.rate)
-    await message.answer(
-        f"چون واحدش «{data['currency']}»ـه، نرخ فعلیِ ۱ {data['currency']} به تومان رو وارد کن (فقط عدد):"
-    )
-
-
-@router.message(PackInvoice.rate)
-async def pack_invoice_rate(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "")
-    try:
-        rate = float(text)
-        if rate <= 0:
-            raise ValueError
-    except ValueError:
-        await message.answer("نرخ نامعتبره. فقط عدد مثبت بفرست، مثلاً: 65000")
-        return
-
-    data = await state.get_data()
-
-    # نرخ رو همون لحظه ذخیره می‌کنیم تا موقع صدورِ فاکتورِ نهاییِ پک (در انتها)،
-    # همین نرخ برای این ارز به‌کار بره - حتی اگه آیتم بعدیِ پک ارزِ دیگه‌ای داشته باشه
-    from services import rate_service
-
-    await rate_service.upsert_rate(data["currency"], rate)
-
     await _ask_pack_invoice_card(message, state)
 
 
@@ -230,10 +216,15 @@ async def pack_invoice_usernames(message: Message, state: FSMContext):
     not_found_all.extend(not_found)
     items_count = data.get("items_count", 0) + 1
 
-    # فقط کلیدهای انباشتی رو نگه می‌داریم؛ بقیه‌ی داده‌های این آیتم (عکس/عنوان/قیمت/...)
-    # دیگه لازم نیستن و با آیتم بعدی جایگزین میشن
+    # فقط کلیدهای انباشتی + واحد ارزیِ پک (که برای کل پک ثابته) رو نگه می‌داریم؛
+    # بقیه‌ی داده‌های این آیتم (عکس/عنوان/قیمت/کارت) دیگه لازم نیستن
     await state.set_data(
-        {"order_ids": order_ids, "not_found": not_found_all, "items_count": items_count}
+        {
+            "order_ids": order_ids,
+            "not_found": not_found_all,
+            "items_count": items_count,
+            "currency": data["currency"],
+        }
     )
 
     summary = f"✅ آیتم شماره {items_count} ثبت شد ({len(new_order_ids)} نفر)."
@@ -280,7 +271,10 @@ async def pack_invoice_finish(callback: CallbackQuery, state: FSMContext):
     if result["skipped_no_card"]:
         lines.append(f"⚠️ {len(result['skipped_no_card'])} سفارش بدون کارتِ مشخص‌شده رد شدن.")
     if result["skipped_no_rate"]:
-        lines.append(f"⚠️ {len(result['skipped_no_rate'])} سفارش به‌خاطر نبودِ نرخ ارز رد شدن.")
+        lines.append(
+            f"⚠️ {len(result['skipped_no_rate'])} سفارش به‌خاطر نبودِ نرخ ارز رد شدن. "
+            "از «💱 نرخ ارز» یه نرخ براش ثبت کن و از «🧾 فاکتورهای پرداخت‌نشده» دوباره امتحان کن."
+        )
     if result["skipped_no_profile"]:
         lines.append(
             f"⚠️ {len(result['skipped_no_profile'])} نفر هنوز اطلاعاتشونو کامل نکردن. "

@@ -287,6 +287,8 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
 
         from services import user_service
 
+        rate_cache: dict[str, float | None] = {}
+
         for order in orders:
             if not await user_service.is_profile_completed(order.user_id):
                 skipped_no_profile.append(order)
@@ -303,9 +305,13 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
             else:
                 if rate_override is not None:
                     rate_used = rate_override
-                    await rate_service.upsert_rate(product.currency, rate_override)
+                    if product.currency not in rate_cache:
+                        await rate_service.upsert_rate(product.currency, rate_override)
+                        rate_cache[product.currency] = rate_override
                 else:
-                    rate_used = await rate_service.get_rate(product.currency)
+                    if product.currency not in rate_cache:
+                        rate_cache[product.currency] = await rate_service.get_rate(product.currency)
+                    rate_used = rate_cache[product.currency]
                 if rate_used is None:
                     skipped_no_rate.append(order)
                     continue

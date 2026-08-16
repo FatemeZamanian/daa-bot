@@ -47,9 +47,11 @@ async def get_invoices_report_rows() -> list[dict]:
                 "username": order.username,
                 "full_name": order.full_name,
                 "user_id": order.user_id,
+                "payment_marks": [],
             },
         )
         group["titles"].append(product.title)
+        group["payment_marks"].append(order.payment_mark)
         if order.created_at and (group["date"] is None or order.created_at < group["date"]):
             group["date"] = order.created_at
 
@@ -61,11 +63,16 @@ async def get_invoices_report_rows() -> list[dict]:
             who = group["full_name"]
         else:
             who = str(group["user_id"])
+
+        # پرداخت‌شده فقط وقتی که همه‌ی سفارش‌های این فاکتور رسیدشون تاییدشده باشه
+        is_paid = bool(group["payment_marks"]) and all(m == "verified" for m in group["payment_marks"])
+
         out.append(
             {
                 "date": group["date"],
                 "products": "، ".join(group["titles"]),
                 "who": who,
+                "paid": is_paid,
             }
         )
 
@@ -130,16 +137,18 @@ def build_orders_report_excel(rows: list[dict]) -> BytesIO:
     wb = Workbook()
     ws = wb.active
     ws.title = "گزارش سفارش‌ها"
-    ws.append(["تاریخ صدور فاکتور", "عنوان محصولات", "یوزرنیم"])
+    ws.append(["تاریخ صدور فاکتور", "عنوان محصولات", "یوزرنیم", "وضعیت پرداخت"])
     _style_header(ws)
 
     for r in rows:
         date_str = r["date"].strftime("%Y-%m-%d %H:%M") if r["date"] else ""
-        ws.append([date_str, r["products"], r["who"]])
+        payment_str = "✅ پرداخت‌شده" if r["paid"] else "❌ پرداخت‌نشده"
+        ws.append([date_str, r["products"], r["who"], payment_str])
 
     ws.column_dimensions["A"].width = 20
     ws.column_dimensions["B"].width = 55
     ws.column_dimensions["C"].width = 25
+    ws.column_dimensions["D"].width = 18
 
     buf = BytesIO()
     wb.save(buf)

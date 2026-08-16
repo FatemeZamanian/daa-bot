@@ -40,9 +40,14 @@ async def _handle_receipt_mark(callback: CallbackQuery, *, mark: str, label: str
     who = callback.from_user.full_name or (
         f"@{callback.from_user.username}" if callback.from_user.username else "یک کاربر"
     )
+    status_line = f"{label} — توسط {who}"
     try:
-        await callback.message.edit_reply_markup(reply_markup=None)
-        await callback.message.answer(f"{label} — توسط {who}")
+        if callback.message.caption is not None:
+            new_caption = f"{callback.message.caption}\n\n{status_line}"
+            await callback.message.edit_caption(caption=new_caption, reply_markup=None)
+        else:
+            new_text = f"{callback.message.text or ''}\n\n{status_line}"
+            await callback.message.edit_text(new_text, reply_markup=None)
     except Exception:
         pass
 

@@ -17,7 +17,6 @@ router.callback_query.filter(F.message.chat.type == "private")
 class ConfirmOrders(StatesGroup):
     pick_product = State()
     selecting = State()
-    rate = State()
 
 
 class SendInvoice(StatesGroup):
@@ -25,7 +24,6 @@ class SendInvoice(StatesGroup):
     title = State()
     currency = State()
     price = State()
-    rate = State()
     card = State()
     usernames = State()
 
@@ -406,31 +404,20 @@ async def confirm_pending_selection(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
     if product and product.currency != "تومان":
-        await state.set_state(ConfirmOrders.rate)
-        await state.update_data(selected=selected)
-        await callback.message.edit_text(
-            f"چون واحد این محصول «{product.currency}»ـه و نرخ ارز نوسان داره، "
-            f"نرخِ فعلیِ ۱ {product.currency} به تومان رو وارد کن (فقط عدد):"
-        )
-        return
+        from services import rate_service
+
+        rate = await rate_service.get_rate(product.currency)
+        if rate:
+            await callback.message.edit_text(
+                f"⏳ در حال صدور فاکتور... (نرخ استفاده‌شده: هر {product.currency} = {rate:,.0f} تومان)"
+            )
+        else:
+            await callback.message.edit_text(
+                f"⚠️ برای «{product.currency}» هیچ نرخی ثبت نشده! اول از «💱 نرخ ارز» ثبتش کن، "
+                "بعد دوباره از «🧾 فاکتورهای پرداخت‌نشده» امتحان کن."
+            )
 
     await _finalize_confirm(callback.message, state, selected, rate_override=None)
-
-
-@router.message(ConfirmOrders.rate)
-async def get_confirm_rate(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "")
-    try:
-        rate = float(text)
-        if rate <= 0:
-            raise ValueError
-    except ValueError:
-        await message.answer("نرخ نامعتبره. فقط عدد مثبت بفرست، مثلاً: 95000")
-        return
-
-    data = await state.get_data()
-    selected = data.get("selected", [])
-    await _finalize_confirm(message, state, selected, rate_override=rate)
 
 
 async def _finalize_confirm(message: Message, state: FSMContext, selected: list[int], rate_override: float | None):
@@ -470,8 +457,8 @@ async def _finalize_confirm(message: Message, state: FSMContext, selected: list[
     await message.answer("\n\n".join(lines))
 
 
-@router.message(F.text == "/cancel", ConfirmOrders.rate)
-async def cancel_confirm_rate(message: Message, state: FSMContext):
+@router.message(F.text == "/cancel", ConfirmOrders.selecting)
+async def cancel_confirm_selecting(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("لغو شد ❌")
 
@@ -530,7 +517,21 @@ async def send_invoice_currency(callback: CallbackQuery, state: FSMContext):
     currency = callback.data.split(":", 1)[1]
     await state.update_data(currency=currency)
     await state.set_state(SendInvoice.price)
-    await callback.message.edit_text(f"✅ واحد ارزی: {currency}")
+
+    text = f"✅ واحد ارزی: {currency}"
+    if currency != "تومان":
+        from services import rate_service
+
+        rate = await rate_service.get_rate(currency)
+        if rate:
+            text += f"\nنرخ فعلی: هر {currency} = {rate:,.0f} تومان"
+        else:
+            text += (
+                f"\n⚠️ برای «{currency}» هیچ نرخی ثبت نشده! اول از «💱 نرخ ارز» یه نرخ "
+                "براش ثبت کن، وگرنه این فاکتور موقع صدور رد میشه."
+            )
+
+    await callback.message.edit_text(text)
     await callback.message.answer(f"قیمتِ کالا رو به {currency} بفرست (فقط عدد):")
     await callback.answer()
 
@@ -544,29 +545,7 @@ async def send_invoice_price(message: Message, state: FSMContext):
         await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
         return
 
-    data = await state.get_data()
     await state.update_data(price=price)
-
-    if data["currency"] == "تومان":
-        await _ask_send_invoice_card(message, state)
-        return
-
-    await state.set_state(SendInvoice.rate)
-    await message.answer(f"چون واحدش «{data['currency']}»ـه، نرخ فعلیِ ۱ {data['currency']} به تومان رو وارد کن (فقط عدد):")
-
-
-@router.message(SendInvoice.rate)
-async def send_invoice_rate(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "")
-    try:
-        rate = float(text)
-        if rate <= 0:
-            raise ValueError
-    except ValueError:
-        await message.answer("نرخ نامعتبره. فقط عدد مثبت بفرست، مثلاً: 65000")
-        return
-
-    await state.update_data(rate=rate)
     await _ask_send_invoice_card(message, state)
 
 
@@ -660,7 +639,7 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
         if order is not None:
             order_ids.append(order.id)
 
-    rate_override = data.get("rate")  # None اگه واحد تومان بوده - یعنی نیازی به تبدیل نیست
+    rate_override = None  # همیشه از نرخ ذخیره‌شده‌ی فعلی استفاده میشه، نه ورودی دستی
     result = await order_service.confirm_orders_and_invoice(order_ids, message.bot, rate_override=rate_override)
 
     lines = []
@@ -775,12 +754,19 @@ async def freight_username(message: Message, state: FSMContext):
     await state.clear()
 
     from services import user_service
+    from config import ADMIN_IDS
 
     bot_user = await user_service.find_by_username(username)
     if bot_user is None:
         await message.answer(
             f"⚠️ یوزرنیم @{username} تو کاربرای شناخته‌شده‌ی بات پیدا نشد "
             "(یعنی هنوز /start نزده یا یوزرنیم اشتباهه)."
+        )
+        return
+
+    if bot_user.user_id in ADMIN_IDS:
+        await message.answer(
+            f"⛔ @{username} حساب ادمینه؛ برای جلوگیری از تداخل، برای ادمین‌ها فاکتور صادر نمیشه."
         )
         return
 

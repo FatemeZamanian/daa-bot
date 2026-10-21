@@ -67,10 +67,15 @@ async def create_order(
 ) -> tuple[Order | None, str]:
     """
     یک سفارش جدید ثبت می‌کند.
-    وضعیت خروجی یکی از created، sold_out یا expired است.
+    وضعیت خروجی یکی از created، sold_out، expired، disabled یا admin است.
     کاربر می‌تونه از هر محصولی (حتی با رنگ/سایز یکسان) چندین بار سفارش ثبت کنه؛
     محدودیتی جز ظرفیت کلی محصول (max_orders) وجود نداره.
     """
+    from config import ADMIN_IDS
+
+    if user_id in ADMIN_IDS:
+        return None, "admin"
+
     async with async_session() as session:
         product = await session.get(Product, product_id)
         if product is None:

@@ -8,6 +8,9 @@ from models.product import Product
 from models.payment_card import PaymentCard
 from services import rate_service
 
+# عنوانِ محصولِ فاکتورِ باربری (ساخته‌شده توسط ادمین)؛ فاکتورش بدون ردیفِ آیتم و با تیتر «فاکتور باربری» ارسال میشه
+FREIGHT_PRODUCT_TITLE = "🚛 هزینه باربری"
+
 logger = logging.getLogger(__name__)
 
 # مراحل چرخه‌ی سفارش (ستون stage روی مدل Order)
@@ -331,9 +334,14 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
 
             total = sum(i["toman_price"] for i in items)
 
-            lines = ["🧾 <b>فاکتور خرید</b>", ""]
+            freight_only = all(
+                i["product"].is_freight and i["product"].title == FREIGHT_PRODUCT_TITLE for i in items
+            )
+            lines = ["🧾 <b>فاکتور باربری</b>" if freight_only else "🧾 <b>فاکتور خرید</b>", ""]
             for i in items:
                 product = i["product"]
+                if freight_only:
+                    continue
                 if i["rate_used"] is not None:
                     lines.append(
                         f"• {product.title}\n"
@@ -342,8 +350,9 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
                     )
                 else:
                     lines.append(f"• {product.title} — {i['toman_price']:,.0f} تومان")
+            if not freight_only:
+                lines.append("")
             lines += [
-                "",
                 f"💰 مبلغ قابل پرداخت: {total:,.0f} تومان",
                 "",
                 f"💳 شماره کارت: <code>{card.card_number}</code>",
@@ -659,14 +668,21 @@ async def apply_penalty_and_resend_invoice(
         orders[0].penalty_amount = (orders[0].penalty_amount or 0) + penalty_amount
 
         products_cache: dict[int, Product | None] = {}
-        lines = ["🧾 <b>فاکتور خرید (اصلاح‌شده)</b>", ""]
-        subtotal = 0.0
         for o in orders:
             if o.product_id not in products_cache:
                 products_cache[o.product_id] = await session.get(Product, o.product_id)
+        freight_only = all(
+            products_cache[o.product_id] is not None and products_cache[o.product_id].title == FREIGHT_PRODUCT_TITLE
+            for o in orders
+        )
+        lines = ["🧾 <b>فاکتور باربری (اصلاح‌شده)</b>" if freight_only else "🧾 <b>فاکتور خرید (اصلاح‌شده)</b>", ""]
+        subtotal = 0.0
+        for o in orders:
             product = products_cache[o.product_id]
             amount = o.invoiced_amount or 0
             subtotal += amount
+            if freight_only:
+                continue
             title = product.title if product else "کالا"
             lines.append(f"• {title} — {amount:,.0f} تومان")
 
@@ -675,7 +691,9 @@ async def apply_penalty_and_resend_invoice(
             lines.append(f"• ⚠️ جریمه — {total_penalty:,.0f} تومان")
 
         total = subtotal + total_penalty
-        lines += ["", f"💰 مبلغ قابل پرداخت: {total:,.0f} تومان"]
+        if not freight_only or total_penalty:
+            lines.append("")
+        lines.append(f"💰 مبلغ قابل پرداخت: {total:,.0f} تومان")
         if card:
             lines.append("")
             lines.append(f"💳 شماره کارت: <code>{card.card_number}</code>")
@@ -693,7 +711,6 @@ async def apply_penalty_and_resend_invoice(
                 invoice_message_id,
             )
 
-            
         try:
             sent = await bot.send_message(user_id, text, parse_mode="HTML")
         except Exception:

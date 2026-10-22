@@ -766,7 +766,7 @@ async def freight_username(message: Message, state: FSMContext):
         return
 
     product = await product_service.create_product(
-        title="🚛 هزینه باربری",
+        title=order_service.FREIGHT_PRODUCT_TITLE,
         description=None,
         price=data["price"],
         currency="تومان",

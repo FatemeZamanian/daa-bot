@@ -693,6 +693,7 @@ async def apply_penalty_and_resend_invoice(
                 invoice_message_id,
             )
 
+            
         try:
             sent = await bot.send_message(user_id, text, parse_mode="HTML")
         except Exception:

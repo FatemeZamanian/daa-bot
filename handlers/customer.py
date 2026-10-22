@@ -20,49 +20,34 @@ router.message.filter(F.chat.type == "private")
 _pending_profile: dict[int, dict] = {}
 
 
-async def start_profile_collection(
-    bot,
-    user_id: int,
-    pending_order_ids: list[int] | None = None,
-    rate_override: float | None = None,
-) -> bool:
+async def start_profile_collection(bot, user_id: int, then_shipping: bool = False) -> bool:
     """
-    بعد از هر سفارشِ کاربری که هنوز پروفایلش کامل نشده صدا زده میشه تا اطلاعاتش رو در پیوی بگیریم.
-    اگه پیام با موفقیت ارسال بشه True برمی‌گردونه، وگرنه (مثلا کاربر ربات رو استارت نزده) False.
-    در طول این مرحله منوی اصلی (محصولات/سفارش‌ها/…) مخفی می‌مونه.
+    گرفتنِ اطلاعاتِ کاربر (نام، آدرس، تلفن) در پیوی. فقط موقع «درخواست ارسال» و فقط
+    اگه اطلاعاتش هنوز کامل نشده صدا زده میشه (فاکتورها هیچ‌وقت منتظر این اطلاعات نمی‌مونن).
+    اگه پیام با موفقیت ارسال بشه True برمی‌گردونه، وگرنه (مثلا کاربر ربات رو بلاک کرده) False.
+    در طول این مرحله منوی اصلی مخفی می‌مونه.
 
-    اگه کاربر همین الان وسط جواب دادن به این سوالاته (مثلا قبل از تموم کردن، یه سفارش
-    دیگه هم ثبت کرده)، دوباره از اول شروع نمی‌کنیم و پیشرفتش رو پاک نمی‌کنیم؛ فقط
-    شناسه‌ی سفارش‌های جدید رو هم به لیستِ در-انتظار اضافه می‌کنیم تا بعداً فاکتور
-    یک‌جا براش ارسال بشه.
-
-    pending_order_ids: شناسه‌ی سفارش‌هایی که منتظرِ تکمیل پروفایل کاربر مونده‌ن.
-    اگه داده بشه، همین که کاربر اطلاعاتش رو کامل کرد، فاکتورِ همین سفارش‌ها بدون
-    نیاز به دخالتِ دوباره‌ی ادمین، بلافاصله براش ارسال میشه.
+    then_shipping: اگه True باشه، به‌محض تکمیلِ اطلاعات، گزینه‌های نوع ارسال (پست/ماهکس)
+    برای کاربر نمایش داده میشه.
     """
     if user_id in _pending_profile:
-        if pending_order_ids:
-            existing_ids = _pending_profile[user_id].setdefault("pending_order_ids", [])
-            for oid in pending_order_ids:
-                if oid not in existing_ids:
-                    existing_ids.append(oid)
-            if rate_override is not None:
-                _pending_profile[user_id]["rate_override"] = rate_override
+        if then_shipping:
+            _pending_profile[user_id]["then_shipping"] = True
         return True
 
     _pending_profile[user_id] = {
         "step": "full_name",
         "data": {},
         "mode": "collect",
-        "pending_order_ids": list(pending_order_ids) if pending_order_ids else [],
-        "rate_override": rate_override,
+        "then_shipping": then_shipping,
     }
     try:
         await bot.send_message(
             user_id,
-            "سلام 🌸 ممنون بابت خریدتون!\n"
-            "برای تکمیل سفارش چند تا اطلاعات لازم داریم.\n\n"
-            "لطفاً <b>نام و نام‌خانوادگی</b> رو بفرستید:",
+            "📋 برای ثبت درخواست ارسال، اول چند تا اطلاعات لازم داریم "
+            "(فقط یک‌بار گرفته میشه).\n\n"
+            "لطفاً <b>نام و نام‌خانوادگی</b> رو بفرستید:\n"
+            "(برای انصراف /cancel بزنید)",
             parse_mode="HTML",
             reply_markup=ReplyKeyboardRemove(),
         )
@@ -134,8 +119,7 @@ async def continue_profile_collection(message: Message):
             phone=text,
         )
         mode = step.get("mode", "collect")
-        pending_order_ids = step.get("pending_order_ids") or []
-        rate_override = step.get("rate_override")
+        then_shipping = bool(step.get("then_shipping"))
         _pending_profile.pop(message.from_user.id, None)
 
         if mode == "edit":
@@ -150,15 +134,10 @@ async def continue_profile_collection(message: Message):
             reply_markup=customer_main_menu(),
         )
 
-        # حالا که کاربر «شناخته‌شده» و پروفایلش کامله، دیگه لازم نیست ادمین دوباره
-        # روی تایید بزنه؛ فاکتور سفارش‌هایی که منتظر همین اطلاعات بودن رو همین الان
-        # می‌فرستیم
-        if pending_order_ids:
-            await order_service.confirm_orders_and_invoice(
-                pending_order_ids, message.bot, rate_override=rate_override
-            )
-        else:
-            await message.answer("سفارشتون به زودی پردازش میشه.")
+        if then_shipping:
+            from handlers.freight_shipping import send_shipping_options
+
+            await send_shipping_options(message.bot, message.from_user.id)
 
 
 @router.message(F.text == "🛍 محصولات")

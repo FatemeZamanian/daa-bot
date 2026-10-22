@@ -439,12 +439,6 @@ async def _finalize_confirm(message: Message, state: FSMContext, selected: list[
             f"⚠️ {len(result['skipped_no_rate'])} سفارش رد شد چون نرخ ارزِ واحد پولشون هنوز ثبت نشده: {ids}\n"
             "از «💱 نرخ ارز» اول نرخ رو ثبت کن و دوباره امتحان کن."
         )
-    if result["skipped_no_profile"]:
-        ids = ", ".join(_order_ref(o) for o in result["skipped_no_profile"])
-        lines.append(
-            f"⚠️ {len(result['skipped_no_profile'])} سفارش فعلاً معطل موند چون کاربرشون هنوز اطلاعاتشو کامل نکرده: {ids}\n"
-            "ازشون خواستیم اطلاعاتشونو بفرستن؛ همین که تکمیل کنن، فاکتورشون خودکار ارسال میشه و نیازی به تکرار این کار نیست."
-        )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
         lines.append(
@@ -655,11 +649,6 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
             f"⛔ {len(admin_blocked)} یوزرنیم حساب ادمین بودن و فاکتور نگرفتن: "
             + ", ".join(f"@{u}" for u in admin_blocked)
         )
-    if result["skipped_no_profile"]:
-        lines.append(
-            f"⚠️ {len(result['skipped_no_profile'])} نفر هنوز اطلاعاتشونو کامل نکردن. "
-            "ازشون خواستیم اطلاعاتشونو بفرستن؛ همین که تکمیل کنن، فاکتورشون خودکار ارسال میشه."
-        )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
         lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")
@@ -673,14 +662,6 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
 
 @router.message(F.text == "🚛 ارسال باربری")
 async def freight_start(message: Message, state: FSMContext):
-    from services import rate_service
-
-    rates = await rate_service.get_all_rates()
-    await message.answer(
-        "⚠️ یادت نره! قبل از صدور فاکتور باربری، نرخ ارزها رو چک کن:\n\n"
-        + rate_service.format_rates_message(rates)
-    )
-
     await state.clear()
     await state.set_state(FreightInvoice.photo)
     await message.answer(
@@ -739,15 +720,19 @@ async def freight_card(callback: CallbackQuery, state: FSMContext):
     await state.update_data(card_id=card_id)
     await state.set_state(FreightInvoice.username)
     await callback.message.edit_text("✅ کارت انتخاب شد.")
-    await callback.message.answer("یوزرنیمِ کاربر رو بفرست (با @ یا بدون @):")
+    await callback.message.answer(
+        "یوزرنیمِ کاربرها رو بفرست؛ هر کدوم تو یک خط جدا (با @ یا بدون @ فرقی نداره).\n"
+        "این عکس و مبلغ باربری برای همه‌شون ارسال میشه."
+    )
     await callback.answer()
 
 
 @router.message(FreightInvoice.username)
 async def freight_username(message: Message, state: FSMContext):
-    username = message.text.strip().lstrip("@")
-    if not username:
-        await message.answer("یوزرنیم نامعتبره. دوباره بفرست.")
+    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
+    usernames = list(dict.fromkeys(u for u in raw_lines if u))
+    if not usernames:
+        await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
         return
 
     data = await state.get_data()
@@ -756,18 +741,28 @@ async def freight_username(message: Message, state: FSMContext):
     from services import user_service
     from config import ADMIN_IDS
 
-    bot_user = await user_service.find_by_username(username)
-    if bot_user is None:
-        await message.answer(
-            f"⚠️ یوزرنیم @{username} تو کاربرای شناخته‌شده‌ی بات پیدا نشد "
-            "(یعنی هنوز /start نزده یا یوزرنیم اشتباهه)."
-        )
-        return
+    resolved: list[tuple[str, int, str | None]] = []  # (username, user_id, full_name)
+    not_found = []
+    admin_blocked = []
+    for u in usernames:
+        bot_user = await user_service.find_by_username(u)
+        if bot_user is None:
+            not_found.append(u)
+        elif bot_user.user_id in ADMIN_IDS:
+            admin_blocked.append(bot_user.username or u)
+        else:
+            resolved.append((bot_user.username or u, bot_user.user_id, bot_user.full_name))
 
-    if bot_user.user_id in ADMIN_IDS:
-        await message.answer(
-            f"⛔ @{username} حساب ادمینه؛ برای جلوگیری از تداخل، برای ادمین‌ها فاکتور صادر نمیشه."
+    if not resolved:
+        msg = (
+            "هیچ‌کدوم از این یوزرنیم‌ها تو کاربرای شناخته‌شده‌ی بات پیدا نشدن "
+            "(یعنی هنوز /start نزدن یا یوزرنیمشون اشتباهه)."
         )
+        if not_found:
+            msg += "\n⚠️ پیدا نشدن: " + ", ".join(f"@{u}" for u in not_found)
+        if admin_blocked:
+            msg += "\n⛔ حساب ادمین هستن و فاکتور نمی‌گیرن: " + ", ".join(f"@{u}" for u in admin_blocked)
+        await message.answer(msg)
         return
 
     product = await product_service.create_product(
@@ -782,25 +777,40 @@ async def freight_username(message: Message, state: FSMContext):
         is_freight=True,
     )
 
-    order, order_status = await order_service.create_order(
-        product_id=product.id,
-        user_id=bot_user.user_id,
-        username=bot_user.username or username,
-        full_name=bot_user.full_name,
-    )
-    if order is None:
+    order_ids = []
+    for username, user_id, full_name in resolved:
+        order, _ = await order_service.create_order(
+            product_id=product.id,
+            user_id=user_id,
+            username=username,
+            full_name=full_name,
+        )
+        if order is not None:
+            order_ids.append(order.id)
+
+    if not order_ids:
         await message.answer("⚠️ مشکلی تو ثبت پیش اومد، دوباره امتحان کن.")
         return
 
-    from handlers.freight_shipping import send_shipping_method_prompt
+    result = await order_service.confirm_orders_and_invoice(order_ids, message.bot)
 
-    sent_ok = await send_shipping_method_prompt(message.bot, order)
-    if sent_ok:
-        await message.answer(
-            f"✅ ثبت شد. حالا از @{username} در پیوی ربات خواسته شد نوع ارسالش رو انتخاب کنه؛ "
-            "به‌محض انتخابش، فاکتورِ نهایی خودکار براش ارسال میشه."
+    lines = []
+    if result["invoiced"]:
+        lines.append(f"✅ فاکتور باربری برای {len(result['invoiced'])} نفر ارسال شد.")
+    if not_found:
+        lines.append(
+            f"⚠️ {len(not_found)} یوزرنیم پیدا نشد (احتمالاً /start نزدن؛ رد شدن): "
+            + ", ".join(f"@{u}" for u in not_found)
         )
-    else:
-        await message.answer(
-            f"⚠️ نتونستیم به پیویِ @{username} پیام بدیم (احتمالاً ربات رو بلاک کرده یا هیچ‌وقت استارت نزده)."
+    if admin_blocked:
+        lines.append(
+            f"⛔ {len(admin_blocked)} یوزرنیم حساب ادمین بودن و فاکتور نگرفتن: "
+            + ", ".join(f"@{u}" for u in admin_blocked)
         )
+    if result["skipped_no_card"]:
+        lines.append(f"⚠️ {len(result['skipped_no_card'])} سفارش بدون کارتِ مشخص‌شده رد شدن.")
+    if result["failed_dm"]:
+        total_failed = sum(len(orders) for _, orders in result["failed_dm"])
+        lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")
+
+    await message.answer("\n\n".join(lines) or "هیچ تغییری اعمال نشد.")

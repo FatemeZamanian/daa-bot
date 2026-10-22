@@ -5,7 +5,7 @@ from aiogram.types import Message
 from config import ADMIN_IDS
 from keyboards.admin import admin_main_menu
 from keyboards.customer import customer_main_menu
-from services import user_service, order_service
+from services import user_service
 
 router = Router()
 # دستور /start فقط توی پیوی معنا داره - نباید توی گروه به این دستور واکنشی نشون بدیم
@@ -24,20 +24,6 @@ async def cmd_start(message: Message):
             f"سلام {message.from_user.full_name} 👋\nبه پنل مدیریت فروشگاه خوش آمدید.",
             reply_markup=admin_main_menu(),
         )
-        return
-
-    # اگه قبلا سفارشی ثبت کرده ولی پروفایلش کامل نشده، اول مشخصات رو می‌گیریم
-    # و منوی اصلی (محصولات/سفارش‌ها/…) رو نشون نمی‌دیم تا تموم بشه.
-    needs_profile = False
-    if not await user_service.is_profile_completed(message.from_user.id):
-        existing_orders = await order_service.get_orders_for_user(message.from_user.id)
-        needs_profile = bool(existing_orders)
-
-    if needs_profile:
-        await message.answer(f"سلام {message.from_user.full_name} 👋")
-        from handlers.customer import start_profile_collection
-
-        await start_profile_collection(message.bot, message.from_user.id)
         return
 
     await message.answer(

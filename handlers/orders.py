@@ -56,12 +56,7 @@ async def _finalize_order(bot, product_id: int, user, color, size) -> tuple[str,
 
     await refresh_product_message(bot, product_id)
 
-    dm_ok = True
-    if not await user_service.is_profile_completed(user.id):
-        from handlers.customer import start_profile_collection
-        dm_ok = await start_profile_collection(bot, user.id)
-
-    return status, dm_ok
+    return status, True
 
 
 @router.callback_query(F.data.startswith("order:combo:"))

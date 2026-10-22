@@ -288,17 +288,10 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
         groups: dict[tuple[int, int], list[dict]] = {}
         skipped_no_card: list[Order] = []
         skipped_no_rate: list[Order] = []
-        skipped_no_profile: list[Order] = []
-
-        from services import user_service
 
         rate_cache: dict[str, float | None] = {}
 
         for order in orders:
-            if not await user_service.is_profile_completed(order.user_id):
-                skipped_no_profile.append(order)
-                continue
-
             product = await session.get(Product, order.product_id)
             if product is None or not product.card_id:
                 skipped_no_card.append(order)
@@ -398,26 +391,10 @@ async def confirm_orders_and_invoice(order_ids: list[int], bot, rate_override: f
     if invoiced:
         await _post_confirmations_by_product(invoiced, bot)
 
-    if skipped_no_profile:
-        # برای هر کاربرِ ناشناخته، گرفتنِ اطلاعاتش رو شروع می‌کنیم و شناسه‌ی سفارش‌هاش
-        # (و نرخ ارزِ همین لحظه، اگه بوده) رو نگه می‌داریم تا همین که اطلاعاتش کامل
-        # شد، بدون نیاز به تکرار کار توسط ادمین، فاکتورش بلافاصله ارسال بشه
-        from handlers.customer import start_profile_collection
-
-        by_user: dict[int, list[int]] = {}
-        for order in skipped_no_profile:
-            by_user.setdefault(order.user_id, []).append(order.id)
-
-        for user_id, pending_order_ids in by_user.items():
-            await start_profile_collection(
-                bot, user_id, pending_order_ids=pending_order_ids, rate_override=rate_override
-            )
-
     return {
         "invoiced": invoiced,
         "skipped_no_card": skipped_no_card,
         "skipped_no_rate": skipped_no_rate,
-        "skipped_no_profile": skipped_no_profile,
         "failed_dm": failed_dm,
     }
 

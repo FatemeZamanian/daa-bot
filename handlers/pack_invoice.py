@@ -290,11 +290,6 @@ async def pack_invoice_finish(callback: CallbackQuery, state: FSMContext):
             f"⚠️ {len(result['skipped_no_rate'])} سفارش به‌خاطر نبودِ نرخ ارز رد شدن. "
             "از «💱 نرخ ارز» یه نرخ براش ثبت کن و از «🧾 فاکتورهای پرداخت‌نشده» دوباره امتحان کن."
         )
-    if result["skipped_no_profile"]:
-        lines.append(
-            f"⚠️ {len(result['skipped_no_profile'])} نفر هنوز اطلاعاتشونو کامل نکردن. "
-            "ازشون خواستیم اطلاعاتشونو بفرستن؛ همین که تکمیل کنن، فاکتورشون خودکار ارسال میشه."
-        )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
         lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")

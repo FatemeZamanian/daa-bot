@@ -13,5 +13,14 @@ GROUP_ID = int(os.getenv("GROUP_ID", "0"))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///shop.db")
 
+# آدرس Redis برای نگه‌داریِ وضعیتِ مکالمه‌ها (فرم‌های نیمه‌تمام ادمین/مشتری) بین ری‌استارت‌ها.
+# اگه خالی باشه، وضعیت‌ها فقط تو حافظه نگه داشته میشن و با هر ری‌استارت/آپدیت ربات پاک میشن.
+REDIS_URL = os.getenv("REDIS_URL", "")
+
+# پوشه‌ی بکاپ‌های دیتابیس (توسط سرویس backup ساخته میشه) و چتی که بکاپ‌ها بهش ارسال میشن (اختیاری؛
+# مثلاً آیدی عددی پیویِ ادمین یا یه کانال خصوصی). ۰ یعنی ارسال به تلگرام غیرفعال.
+BACKUP_DIR = os.getenv("BACKUP_DIR", "/backups")
+BACKUP_CHAT_ID = int(os.getenv("BACKUP_CHAT_ID", "0"))
+
 # آیدی کانالی که بعد از تایید سفارش‌ها توسط ادمین، پست عکس محصول + لیست تاییدشده‌ها توش می‌ره
 CONFIRM_CHANNEL_ID = int(os.getenv("CONFIRM_CHANNEL_ID", "0"))

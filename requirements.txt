@@ -6,3 +6,4 @@ aiosqlite==0.22.1
 asyncpg==0.30.0
 python-dotenv==1.2.2
 openpyxl==3.1.5
+redis==5.2.1

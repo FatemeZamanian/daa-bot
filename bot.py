@@ -5,7 +5,9 @@ from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand
 
-from config import BOT_TOKEN
+from config import BOT_TOKEN, REDIS_URL
+from services.backup_sender import run_backup_sender
+from middlewares import EnsureUserRegistered
 from db import init_db
 from services import product_service, scheduler
 
@@ -18,7 +20,18 @@ async def main():
     await init_db()
 
     bot = Bot(token=BOT_TOKEN)
-    dp = Dispatcher(storage=MemoryStorage())
+    if REDIS_URL:
+        # وضعیتِ مکالمه‌ها (فرم‌های نیمه‌تمام) تو Redis ذخیره میشه تا با آپدیت/ری‌استارتِ ربات پاک نشه
+        from aiogram.fsm.storage.redis import RedisStorage
+
+        storage = RedisStorage.from_url(REDIS_URL)
+    else:
+        storage = MemoryStorage()
+    dp = Dispatcher(storage=storage)
+
+    # ثبتِ خودکارِ کاربرها با هر تعامل در پیوی (بدون نیاز به /start بعد از هر آپدیت)
+    dp.message.outer_middleware(EnsureUserRegistered())
+    dp.callback_query.outer_middleware(EnsureUserRegistered())
 
     # ترتیب ثبت روترها مهمه: هندلرهای ادمین قبل از هندلرهای عمومی کاربر بیان بهتره
     dp.include_router(start.router)
@@ -39,7 +52,8 @@ async def main():
     dp.include_router(customer.router)
     dp.include_router(receipt_verification.router)
 
-    await bot.delete_webhook(drop_pending_updates=True)
+    # پیام‌هایی که حین آپدیت/ری‌استارت ارسال شدن (تلگرام تا ۲۴ ساعت نگه می‌داره) از دست نمی‌رن
+    await bot.delete_webhook(drop_pending_updates=False)
 
     # این باعث میشه تلگرام دکمه‌ی شیشه‌ای «Start» رو زیر کادر تایپ نشون بده،
     # و کاربرایی که هنوز /start نزدن راحت‌تر شروع کنن
@@ -49,6 +63,9 @@ async def main():
     await scheduler.requeue_pending(bot)
     # دکمه‌های سفارش پست‌های قبلی را هم دوباره اعمال می‌کنیم.
     await product_service.restore_order_buttons(bot)
+
+    # ارسالِ خودکارِ بکاپ‌های دیتابیس به تلگرام (فقط اگه BACKUP_CHAT_ID تنظیم شده باشه)
+    backup_task = asyncio.create_task(run_backup_sender(bot))  # noqa: F841 - رفرنس نگه داشته میشه
 
     await dp.start_polling(bot)
 

@@ -10,6 +10,7 @@
 import logging
 
 from aiogram import Router, F
+from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import ADMIN_IDS
@@ -57,7 +58,7 @@ async def send_shipping_options(bot, chat_id: int) -> None:
 
 
 @router.message(F.text == "🚚 درخواست ارسال")
-async def request_shipping(message: Message):
+async def request_shipping(message: Message, state: FSMContext):
     if message.from_user.id in ADMIN_IDS:
         return
 
@@ -65,14 +66,14 @@ async def request_shipping(message: Message):
     if not await user_service.is_profile_completed(message.from_user.id):
         from handlers.customer import start_profile_collection
 
-        await start_profile_collection(message.bot, message.from_user.id, then_shipping=True)
+        await start_profile_collection(message.bot, message.from_user.id, state, then_shipping=True)
         return
 
     await send_shipping_options(message.bot, message.from_user.id)
 
 
 @router.callback_query(F.data.startswith("reqship:"))
-async def customer_pick_shipping_method(callback: CallbackQuery):
+async def customer_pick_shipping_method(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id in ADMIN_IDS:
         await callback.answer("⛔ حساب ادمین نمی‌تونه درخواست ارسال ثبت کنه.", show_alert=True)
         return
@@ -81,7 +82,7 @@ async def customer_pick_shipping_method(callback: CallbackQuery):
         await callback.answer("اول باید اطلاعاتتون (نام، آدرس، تلفن) رو تکمیل کنید.", show_alert=True)
         from handlers.customer import start_profile_collection
 
-        await start_profile_collection(callback.bot, callback.from_user.id, then_shipping=True)
+        await start_profile_collection(callback.bot, callback.from_user.id, state, then_shipping=True)
         return
 
     label = _METHODS.get(callback.data.split(":", 1)[1])

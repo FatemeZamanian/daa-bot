@@ -3,6 +3,9 @@ import re
 
 from aiogram import Router, F
 from aiogram.exceptions import TelegramForbiddenError
+from aiogram.filters import StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, ReplyKeyboardRemove
 
 from keyboards.customer import customer_main_menu
@@ -15,12 +18,15 @@ router = Router()
 # (توی گروه فقط زیرِ پست محصولات، از طریق دکمه‌های شیشه‌ای، فعالیت می‌کنه)
 router.message.filter(F.chat.type == "private")
 
-# مکالمه‌ی درون‌حافظه‌ای برای گرفتن/ویرایش نام/آدرس/تلفن
-# ساختار: {user_id: {"step": "full_name" | "address" | "phone", "data": {...}, "mode": "collect" | "edit"}}
-_pending_profile: dict[int, dict] = {}
+class ProfileForm(StatesGroup):
+    """گرفتن/ویرایش نام، آدرس و تلفن. وضعیت تو FSM (ترجیحاً Redis) نگه داشته میشه تا با آپدیت ربات پاک نشه."""
+
+    full_name = State()
+    address = State()
+    phone = State()
 
 
-async def start_profile_collection(bot, user_id: int, then_shipping: bool = False) -> bool:
+async def start_profile_collection(bot, user_id: int, state: FSMContext, then_shipping: bool = False) -> bool:
     """
     گرفتنِ اطلاعاتِ کاربر (نام، آدرس، تلفن) در پیوی. فقط موقع «درخواست ارسال» و فقط
     اگه اطلاعاتش هنوز کامل نشده صدا زده میشه (فاکتورها هیچ‌وقت منتظر این اطلاعات نمی‌مونن).
@@ -30,17 +36,14 @@ async def start_profile_collection(bot, user_id: int, then_shipping: bool = Fals
     then_shipping: اگه True باشه، به‌محض تکمیلِ اطلاعات، گزینه‌های نوع ارسال (پست/ماهکس)
     برای کاربر نمایش داده میشه.
     """
-    if user_id in _pending_profile:
+    if await state.get_state() in (ProfileForm.full_name.state, ProfileForm.address.state, ProfileForm.phone.state):
         if then_shipping:
-            _pending_profile[user_id]["then_shipping"] = True
+            await state.update_data(then_shipping=True)
         return True
 
-    _pending_profile[user_id] = {
-        "step": "full_name",
-        "data": {},
-        "mode": "collect",
-        "then_shipping": then_shipping,
-    }
+    await state.clear()
+    await state.set_state(ProfileForm.full_name)
+    await state.update_data(mode="collect", then_shipping=then_shipping)
     try:
         await bot.send_message(
             user_id,
@@ -53,14 +56,16 @@ async def start_profile_collection(bot, user_id: int, then_shipping: bool = Fals
         )
         return True
     except TelegramForbiddenError:
-        _pending_profile.pop(user_id, None)
+        await state.clear()
         return False
 
 
-async def start_profile_edit(message: Message) -> None:
+async def start_profile_edit(message: Message, state: FSMContext) -> None:
     """شروع جریان ویرایش اطلاعات کاربر در پیوی."""
     user = await user_service.get_user(message.from_user.id)
-    _pending_profile[message.from_user.id] = {"step": "full_name", "data": {}, "mode": "edit"}
+    await state.clear()
+    await state.set_state(ProfileForm.full_name)
+    await state.update_data(mode="edit", then_shipping=False)
 
     current = ""
     if user and user.profile_completed:
@@ -80,47 +85,46 @@ async def start_profile_edit(message: Message) -> None:
     )
 
 
-@router.message(
-    F.text,
-    lambda message: bool(message.from_user) and message.from_user.id in _pending_profile,
-)
-async def continue_profile_collection(message: Message):
+@router.message(StateFilter(ProfileForm), F.text)
+async def continue_profile_collection(message: Message, state: FSMContext):
     text = (message.text or "").strip()
 
     # انصراف از ویرایش/تکمیل اطلاعات
     if text in ("/cancel", "انصراف"):
-        _pending_profile.pop(message.from_user.id, None)
+        await state.clear()
         await message.answer(
             "عملیات لغو شد. ❌",
             reply_markup=customer_main_menu(),
         )
         return
 
-    step = _pending_profile[message.from_user.id]
     if not text:
         await message.answer("لطفاً به‌صورت متنی ارسال کنید.")
         return
 
-    if step["step"] == "full_name":
-        step["data"]["full_name"] = text
-        step["step"] = "address"
+    current = await state.get_state()
+
+    if current == ProfileForm.full_name.state:
+        await state.update_data(full_name=text)
+        await state.set_state(ProfileForm.address)
         await message.answer("عالی 🙌 حالا <b>آدرس کامل</b> رو بفرستید:", parse_mode="HTML")
 
-    elif step["step"] == "address":
-        step["data"]["address"] = text
-        step["step"] = "phone"
+    elif current == ProfileForm.address.state:
+        await state.update_data(address=text)
+        await state.set_state(ProfileForm.phone)
         await message.answer("و در آخر، <b>شماره تماس</b> رو بفرستید:", parse_mode="HTML")
 
-    elif step["step"] == "phone":
+    elif current == ProfileForm.phone.state:
+        data = await state.get_data()
         await user_service.complete_profile(
             message.from_user.id,
-            real_name=step["data"]["full_name"],
-            address=step["data"]["address"],
+            real_name=data["full_name"],
+            address=data["address"],
             phone=text,
         )
-        mode = step.get("mode", "collect")
-        then_shipping = bool(step.get("then_shipping"))
-        _pending_profile.pop(message.from_user.id, None)
+        mode = data.get("mode", "collect")
+        then_shipping = bool(data.get("then_shipping"))
+        await state.clear()
 
         if mode == "edit":
             await message.answer(
@@ -172,8 +176,8 @@ async def show_products(message: Message):
 
 
 @router.message(F.text == "✏️ ویرایش اطلاعات")
-async def edit_profile(message: Message):
-    await start_profile_edit(message)
+async def edit_profile(message: Message, state: FSMContext):
+    await start_profile_edit(message, state)
 
 
 @router.message(F.text == "📦 سفارش‌های من")

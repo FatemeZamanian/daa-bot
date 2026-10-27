@@ -18,18 +18,58 @@ services:
       timeout: 5s
       retries: 10
 
+  # وضعیتِ مکالمه‌های نیمه‌تمامِ کاربرها/ادمین‌ها (مثلاً وسط پر کردنِ فرم) اینجا نگه داشته میشه
+  # تا با آپدیت و ری‌استارتِ ربات از بین نره. فقط داخل شبکه‌ی داکر در دسترسه.
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # بکاپ خودکار دیتابیس: یکی بعد از هر دیپلوی و بعدش هر شب (۳ بامداد تهران)، ۱۴ روز نگه داشته میشه.
+  # فایل‌ها توی پوشه‌ی ./backups کنار پروژه روی سرور ذخیره میشن.
+  backup:
+    image: postgres:16-alpine
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: botuser
+      PGDATABASE: shopdb
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: "14"
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/backup.sh:ro
+    command: ["sh", "/backup.sh"]
+
   bot:
     build: .
     restart: always
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     env_file:
       - .env
+    volumes:
+      # برای ارسال بکاپ‌ها به تلگرام (اگه BACKUP_CHAT_ID تنظیم شده باشه)
+      - ./backups:/backups
     environment:
       # این مقدار همیشه override میشه تا بات به سرویس db داخل داکر وصل بشه،
       # صرف‌نظر از هرچی که تو .env برای DATABASE_URL نوشته شده
       DATABASE_URL: postgresql+asyncpg://botuser:${POSTGRES_PASSWORD}@db:5432/shopdb
+      REDIS_URL: redis://redis:6379/0
 
 volumes:
   pgdata:
+  redisdata:

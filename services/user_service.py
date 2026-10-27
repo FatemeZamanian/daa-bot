@@ -37,6 +37,23 @@ async def register_start(user_id: int, username: str | None, full_name: str | No
         return user
 
 
+async def ensure_user(user_id: int, username: str | None, full_name: str | None) -> None:
+    """
+    ثبت/به‌روزرسانیِ کاربر وقتی توی پیوی با ربات تعامل می‌کنه (بدون نیاز به /start).
+    چون کاربر خودش تو پیوی پیام داده، قطعاً میشه بهش پیوی داد.
+    """
+    async with async_session() as session:
+        user = await session.get(BotUser, user_id)
+        if user is None:
+            session.add(BotUser(user_id=user_id, username=username, full_name=full_name))
+        elif user.username != username or user.full_name != full_name:
+            user.username = username
+            user.full_name = full_name
+        else:
+            return
+        await session.commit()
+
+
 async def is_known(user_id: int) -> bool:
     """یعنی این کاربر حداقل یک‌بار به ربات /start زده و میشه بهش پیوی داد."""
     return await get_user(user_id) is not None

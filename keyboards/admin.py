@@ -27,7 +27,7 @@ def products_menu() -> ReplyKeyboardMarkup:
 def orders_invoices_menu() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton(text="🧾 سفارش‌ها"), KeyboardButton(text="💳 تایید و صدور فاکتور")],
-        [KeyboardButton(text="🧾 فاکتورهای پرداخت‌نشده")],
+        [KeyboardButton(text="🧾 فاکتورهای پرداخت‌نشده"), KeyboardButton(text="💰 بدهکاران")],
         [KeyboardButton(text="🧾 صدور فاکتور")],
         [KeyboardButton(text=BACK_BUTTON)],
     ]

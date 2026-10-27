@@ -20,6 +20,14 @@ def receipt_verify_keyboard(order_ids: list[int]) -> InlineKeyboardMarkup:
     )
 
 
+def receipt_reissue_keyboard(order_ids: list[int]) -> InlineKeyboardMarkup:
+    """بعد از رد شدنِ رسید: دکمه‌ی صدورِ مجددِ همون فاکتور (بدون جریمه)."""
+    ids_str = ",".join(str(i) for i in order_ids)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="🔁 صدور مجدد", callback_data=f"receipt_re:{ids_str}")]]
+    )
+
+
 def card_select_keyboard(cards, *, callback_prefix: str) -> InlineKeyboardMarkup:
     """برای انتخاب کارت موقع ساخت/ویرایش محصول."""
     rows = [

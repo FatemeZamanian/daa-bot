@@ -201,6 +201,27 @@ async def my_orders(message: Message):
     await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))
 
 
+@router.message(F.text == "💰 بدهی من")
+async def my_debt(message: Message):
+    debt = await order_service.get_user_debt(message.from_user.id)
+    if not debt["invoices"]:
+        await message.answer("هیچ بدهی‌ای ندارید ✅")
+        return
+
+    blocks = []
+    for n, group in enumerate(debt["invoices"], start=1):
+        lines = await order_service.format_invoice_group_lines(group)
+        blocks.append(f"🧾 <b>فاکتور {n}</b>\n" + "\n".join(lines))
+
+    text = (
+        "💰 <b>بدهی‌های شما</b>\n\n"
+        + "\n\n".join(blocks)
+        + f"\n\n━━━━━━━━━━\n💳 <b>جمع کل بدهی: {debt['total']:,.0f} تومان</b>\n\n"
+        "ℹ️ هر فاکتور تا وقتی رسیدش تایید نشده، به‌عنوان بدهی حساب میشه."
+    )
+    await message.answer(text, parse_mode="HTML")
+
+
 @router.message(F.text == "💱 نرخ ارز")
 async def show_rates(message: Message):
     rates = await rate_service.get_all_rates()

@@ -725,3 +725,166 @@ async def apply_penalty_and_resend_invoice(
 
         await session.commit()
         return {"ok": True, "total": total}
+
+
+async def reissue_rejected_invoice(order_ids: list[int], bot, penalty: float = 0) -> dict:
+    """
+    صدورِ مجددِ فاکتورِ یک رسیدِ ردشده (با جریمه‌ی اختیاری؛ penalty=0 یعنی بدون جریمه).
+    فاکتورِ قبلی از پیویِ مشتری پاک میشه، فاکتورِ جدید (با همون مبالغ) براش ارسال
+    میشه و سفارش‌ها به مرحله‌ی «منتظر رسید» برمی‌گردن تا مشتری بتونه رسیدِ جدید بفرسته.
+
+    خروجی: {ok: True, total, user_id, confirm_message_ids}
+           یا {ok: False, reason: 'not_rejected' | 'send_failed'}
+    """
+    async with async_session() as session:
+        result = await session.execute(select(Order).where(Order.id.in_(order_ids)))
+        orders = [
+            o
+            for o in result.scalars().all()
+            if o.status == "active" and o.stage == STAGE_RECEIPT_SENT and o.payment_mark == "rejected"
+        ]
+        if not orders:
+            return {"ok": False, "reason": "not_rejected"}
+        user_id = orders[0].user_id
+        invoice_message_id = orders[0].invoice_message_id
+        confirm_message_ids = {o.confirm_message_id for o in orders if o.confirm_message_id}
+
+    res = await apply_penalty_and_resend_invoice(user_id, invoice_message_id, penalty, bot)
+    if not res.get("ok"):
+        return res
+    return {"ok": True, "total": res["total"], "user_id": user_id, "confirm_message_ids": confirm_message_ids}
+
+
+# ==================== بدهی کاربران ====================
+#
+# تعریف بدهی (برای همه‌ی انواع فاکتور یکسانه: کالا، پک، کالای متفرقه، باربری،
+# هزینه‌ی ارسال و جریمه - چون همه‌شون از مسیر Order می‌گذرن):
+#
+#   سفارشِ فعالی که فاکتورش صادر شده (stage >= STAGE_INVOICE_SENT) و رسیدش
+#   هنوز «تایید» نشده (payment_mark != 'verified').
+#
+# یعنی این حالت‌ها همه «بدهی» حساب میشن:
+#   - فاکتور صادر شده و هنوز رسیدی نیومده
+#   - رسید ارسال شده ولی هنوز کسی تاییدش نکرده
+#   - رسید رد شده
+# و فقط وقتی از بدهی خارج میشه که رسید تایید (✅) بشه یا ادمین سفارش رو لغو کنه.
+# بدهی هیچ‌جا ذخیره نمیشه و همیشه از روی همین شرط محاسبه میشه، پس هیچ‌وقت با
+# واقعیت ناهماهنگ نمیشه (مثلاً اگه تیمِ کارت بعداً ✅ رو به ❌ تغییر بده).
+
+DEBT_STATUS_WAITING_RECEIPT = "waiting_receipt"
+DEBT_STATUS_WAITING_VERIFY = "waiting_verify"
+DEBT_STATUS_REJECTED = "rejected"
+
+DEBT_STATUS_LABELS = {
+    DEBT_STATUS_WAITING_RECEIPT: "⏳ منتظر ارسال رسید",
+    DEBT_STATUS_WAITING_VERIFY: "🕵️ رسید ارسال شده - در انتظار تایید",
+    DEBT_STATUS_REJECTED: "❌ رسید رد شده",
+}
+
+
+def _debt_condition():
+    """شرطِ SQL «این سفارش بدهی حساب میشه»."""
+    return (
+        (Order.status == "active")
+        & (Order.stage >= STAGE_INVOICE_SENT)
+        & ((Order.payment_mark.is_(None)) | (Order.payment_mark != "verified"))
+    )
+
+
+def _debt_status(orders: list[Order]) -> str:
+    if any(o.payment_mark == "rejected" for o in orders):
+        return DEBT_STATUS_REJECTED
+    if all(o.stage >= STAGE_RECEIPT_SENT for o in orders):
+        return DEBT_STATUS_WAITING_VERIFY
+    return DEBT_STATUS_WAITING_RECEIPT
+
+
+def _group_debt_orders(orders: list[Order]) -> list[dict]:
+    """سفارش‌های بدهکار رو بر اساس پیامِ فاکتور (یعنی هر فاکتور) گروه‌بندی می‌کنه."""
+    groups: dict[tuple[int, int | None], list[Order]] = {}
+    for o in orders:
+        groups.setdefault((o.user_id, o.invoice_message_id), []).append(o)
+
+    result = []
+    for (user_id, invoice_message_id), group_orders in groups.items():
+        total = sum((o.invoiced_amount or 0) + (o.penalty_amount or 0) for o in group_orders)
+        result.append(
+            {
+                "user_id": user_id,
+                "invoice_message_id": invoice_message_id,
+                "orders": group_orders,
+                "total": total,
+                "status": _debt_status(group_orders),
+            }
+        )
+    result.sort(key=lambda g: min(o.id for o in g["orders"]))
+    return result
+
+
+async def get_user_debt(user_id: int) -> dict:
+    """
+    بدهیِ یک کاربر.
+    خروجی: {total, invoices} که invoices لیست فاکتورهای باز (هر کدوم: orders, total, status) هست.
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order).where(Order.user_id == user_id, _debt_condition()).order_by(Order.id)
+        )
+        orders = list(result.scalars().all())
+
+    invoices = _group_debt_orders(orders)
+    return {"total": sum(g["total"] for g in invoices), "invoices": invoices}
+
+
+async def get_all_debtors() -> list[dict]:
+    """
+    لیست همه‌ی کاربرانی که بدهی دارن، بیشترین بدهی اول.
+    هر آیتم: {user_id, username, full_name, total, invoices}
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order).where(_debt_condition()).order_by(Order.user_id, Order.id)
+        )
+        orders = list(result.scalars().all())
+
+    by_user: dict[int, list[Order]] = {}
+    for o in orders:
+        by_user.setdefault(o.user_id, []).append(o)
+
+    debtors = []
+    for user_id, user_orders in by_user.items():
+        invoices = _group_debt_orders(user_orders)
+        latest = max(user_orders, key=lambda o: o.id)
+        debtors.append(
+            {
+                "user_id": user_id,
+                "username": latest.username,
+                "full_name": latest.full_name,
+                "total": sum(g["total"] for g in invoices),
+                "invoices": invoices,
+            }
+        )
+    debtors.sort(key=lambda d: d["total"], reverse=True)
+    return debtors
+
+
+async def format_invoice_group_lines(group: dict) -> list[str]:
+    """خطوطِ متنیِ یک فاکتورِ بدهکار (آیتم‌ها + جریمه + مبلغ + وضعیت) برای نمایش به مشتری/ادمین."""
+    lines = []
+    for o in group["orders"]:
+        product = await session_get_product(o.product_id)
+        title = product.title if product else "کالا"
+        variant = " / ".join(x for x in [o.color, o.size] if x)
+        variant_text = f" ({variant})" if variant else ""
+        lines.append(f"• {title}{variant_text} — {(o.invoiced_amount or 0):,.0f} تومان")
+    total_penalty = sum(o.penalty_amount or 0 for o in group["orders"])
+    if total_penalty:
+        lines.append(f"• ⚠️ جریمه — {total_penalty:,.0f} تومان")
+    lines.append(f"💰 جمع این فاکتور: {group['total']:,.0f} تومان")
+    lines.append(DEBT_STATUS_LABELS[group["status"]])
+    return lines
+
+
+async def session_get_product(product_id: int) -> Product | None:
+    async with async_session() as session:
+        return await session.get(Product, product_id)

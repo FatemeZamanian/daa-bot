@@ -97,6 +97,77 @@ async def list_unpaid_invoices(message: Message):
     )
 
 
+def _debtor_label(d: dict) -> str:
+    who = f"@{d['username']}" if d["username"] else (d["full_name"] or f"آیدی {d['user_id']}")
+    return f"{who} — {d['total']:,.0f} تومان"
+
+
+def _debtors_keyboard(debtors: list[dict]) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=_debtor_label(d), callback_data=f"debt:show:{d['user_id']}")]
+        for d in debtors
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _debtors_header(debtors: list[dict]) -> str:
+    grand_total = sum(d["total"] for d in debtors)
+    return (
+        f"💰 {len(debtors)} نفر بدهکار هستن\n"
+        f"جمع کل بدهی‌ها: {grand_total:,.0f} تومان\n\n"
+        "برای دیدن جزئیات هر نفر روی اسمش بزنید."
+    )
+
+
+@router.message(F.text == "💰 بدهکاران")
+async def list_debtors(message: Message):
+    debtors = await order_service.get_all_debtors()
+    if not debtors:
+        await message.answer("در حال حاضر هیچ بدهکاری وجود نداره ✅")
+        return
+    await message.answer(_debtors_header(debtors), reply_markup=_debtors_keyboard(debtors))
+
+
+@router.callback_query(F.data == "debt:list")
+async def back_to_debtors(callback: CallbackQuery):
+    debtors = await order_service.get_all_debtors()
+    if not debtors:
+        await callback.message.edit_text("در حال حاضر هیچ بدهکاری وجود نداره ✅")
+        await callback.answer()
+        return
+    await callback.message.edit_text(_debtors_header(debtors), reply_markup=_debtors_keyboard(debtors))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("debt:show:"))
+async def show_debtor(callback: CallbackQuery):
+    user_id = int(callback.data.split(":")[2])
+    debt = await order_service.get_user_debt(user_id)
+    if not debt["invoices"]:
+        await callback.answer("این کاربر دیگه بدهی‌ای نداره (شاید همین الان تسویه شد).", show_alert=True)
+        return
+
+    first = debt["invoices"][0]["orders"][0]
+    who = f"@{first.username}" if first.username else (first.full_name or f"آیدی {user_id}")
+
+    blocks = []
+    for group in debt["invoices"]:
+        ref = min(o.id for o in group["orders"])
+        lines = await order_service.format_invoice_group_lines(group)
+        blocks.append(f"🧾 <b>فاکتور #{ref}</b>\n" + "\n".join(lines))
+
+    text = (
+        f"💰 <b>بدهی {who}</b>\n\n"
+        + "\n\n".join(blocks)
+        + f"\n\n━━━━━━━━━━\n💳 <b>جمع کل: {debt['total']:,.0f} تومان</b>"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="🔙 برگشت به لیست", callback_data="debt:list")]]
+    )
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    await callback.answer()
+
+
 @router.callback_query(F.data == "uinv:list")
 async def back_to_list(callback: CallbackQuery):
     groups = await order_service.get_unpaid_invoice_groups()

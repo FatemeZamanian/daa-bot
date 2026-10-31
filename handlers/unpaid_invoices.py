@@ -1,10 +1,18 @@
 from aiogram import Router, F
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from datetime import datetime
+
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from config import ADMIN_IDS
-from services import order_service, product_service
+from services import order_service, product_service, report_service
 from keyboards.admin import admin_main_menu
 
 router = Router()
@@ -126,6 +134,15 @@ async def list_debtors(message: Message):
         await message.answer("در حال حاضر هیچ بدهکاری وجود نداره ✅")
         return
     await message.answer(_debtors_header(debtors), reply_markup=_debtors_keyboard(debtors))
+
+    # بلافاصله بعد از لیست، فایل اکسلِ بدهی‌ها هم فرستاده میشه
+    rows = await order_service.get_debt_report_rows()
+    buf = report_service.build_debts_excel(rows)
+    filename = f"debts_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    await message.answer_document(
+        BufferedInputFile(buf.read(), filename=filename),
+        caption="📊 فایل اکسل بدهی‌ها",
+    )
 
 
 @router.callback_query(F.data == "debt:list")

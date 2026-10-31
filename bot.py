@@ -7,6 +7,7 @@ from aiogram.types import BotCommand
 
 from config import BOT_TOKEN, REDIS_URL
 from services.backup_sender import run_backup_sender
+from services.excel_backup import run_excel_backup_sender
 from middlewares import EnsureUserRegistered
 from db import init_db
 from services import product_service, scheduler
@@ -66,6 +67,9 @@ async def main():
 
     # ارسالِ خودکارِ بکاپ‌های دیتابیس به تلگرام (فقط اگه BACKUP_CHAT_ID تنظیم شده باشه)
     backup_task = asyncio.create_task(run_backup_sender(bot))  # noqa: F841 - رفرنس نگه داشته میشه
+
+    # بکاپِ اکسلِ دوره‌ای (هر ۳ ساعت) به کانالِ بکاپ (فقط اگه EXCEL_BACKUP_CHAT_ID تنظیم شده باشه)
+    excel_backup_task = asyncio.create_task(run_excel_backup_sender(bot))  # noqa: F841
 
     await dp.start_polling(bot)
 

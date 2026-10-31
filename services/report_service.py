@@ -156,6 +156,36 @@ def build_orders_report_excel(rows: list[dict]) -> BytesIO:
     return buf
 
 
+def build_debts_excel(rows: list[dict]) -> BytesIO:
+    """فایل اکسل بدهی‌ها: یوزرنیم بدهکار | بابت | مبلغ (تومان) + جمع کل."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "بدهکاران"
+    ws.append(["یوزرنیم بدهکار", "بابت", "مبلغ (تومان)"])
+    _style_header(ws)
+
+    grand_total = 0.0
+    for r in rows:
+        ws.append([r["who"], r["items"], round(r["amount"])])
+        ws.cell(row=ws.max_row, column=3).number_format = "#,##0"
+        ws.cell(row=ws.max_row, column=2).alignment = Alignment(wrap_text=True, vertical="top")
+        grand_total += r["amount"]
+
+    ws.append(["جمع کل", "", round(grand_total)])
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    ws.cell(row=ws.max_row, column=3).number_format = "#,##0"
+
+    ws.column_dimensions["A"].width = 25
+    ws.column_dimensions["B"].width = 55
+    ws.column_dimensions["C"].width = 20
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
 def build_monthly_net_sales_excel(rows: list[tuple[str, float]]) -> BytesIO:
     wb = Workbook()
     ws = wb.active

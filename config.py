@@ -24,3 +24,8 @@ BACKUP_CHAT_ID = int(os.getenv("BACKUP_CHAT_ID", "0"))
 
 # آیدی کانالی که بعد از تایید سفارش‌ها توسط ادمین، پست عکس محصول + لیست تاییدشده‌ها توش می‌ره
 CONFIRM_CHANNEL_ID = int(os.getenv("CONFIRM_CHANNEL_ID", "0"))
+
+# کانالِ (خصوصیِ) بکاپِ اکسل: هر EXCEL_BACKUP_INTERVAL_HOURS ساعت یک فایل اکسل شامل سفارش‌ها،
+# فاکتورها، بدهی‌ها و ... بهش ارسال میشه. ربات باید تو اون کانال ادمین باشه. ۰ یعنی غیرفعال.
+EXCEL_BACKUP_CHAT_ID = int(os.getenv("EXCEL_BACKUP_CHAT_ID", "0"))
+EXCEL_BACKUP_INTERVAL_HOURS = float(os.getenv("EXCEL_BACKUP_INTERVAL_HOURS", "3"))

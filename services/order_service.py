@@ -868,6 +868,55 @@ async def get_all_debtors() -> list[dict]:
     return debtors
 
 
+async def get_debt_report_rows() -> list[dict]:
+    """
+    ردیف‌های فایل اکسلِ بدهی‌ها: هر فاکتورِ بازِ هر بدهکار یک ردیف.
+    هر آیتم: {who, items, amount}
+      who    = یوزرنیم (یا نام/آیدی اگه یوزرنیم نداره)
+      items  = بابتِ چی (عنوان کالاها + جریمه، با «، » از هم جدا شدن)
+      amount = مبلغ این فاکتور (تومان)
+    مرتب‌سازی: بیشترین بدهیِ کل اول، و فاکتورهای هر نفر کنار هم.
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Order, Product)
+            .join(Product, Order.product_id == Product.id)
+            .where(_debt_condition())
+            .order_by(Order.user_id, Order.id)
+        )
+        pairs = result.all()
+
+    orders = [o for o, _ in pairs]
+    titles = {o.id: p.title for o, p in pairs}
+
+    rows = []
+    user_totals: dict[int, float] = {}
+    for group in _group_debt_orders(orders):
+        first = group["orders"][0]
+        if first.username:
+            who = f"@{first.username}"
+        elif first.full_name:
+            who = first.full_name
+        else:
+            who = str(first.user_id)
+
+        items = []
+        for o in group["orders"]:
+            variant = " / ".join(x for x in [o.color, o.size] if x)
+            title = titles.get(o.id, "کالا")
+            items.append(f"{title} ({variant})" if variant else title)
+        if sum(o.penalty_amount or 0 for o in group["orders"]):
+            items.append("جریمه")
+
+        user_totals[group["user_id"]] = user_totals.get(group["user_id"], 0) + group["total"]
+        rows.append(
+            {"user_id": group["user_id"], "who": who, "items": "، ".join(items), "amount": group["total"]}
+        )
+
+    rows.sort(key=lambda r: (-user_totals[r["user_id"]], r["user_id"]))
+    return rows
+
+
 async def format_invoice_group_lines(group: dict) -> list[str]:
     """خطوطِ متنیِ یک فاکتورِ بدهکار (آیتم‌ها + جریمه + مبلغ + وضعیت) برای نمایش به مشتری/ادمین."""
     lines = []

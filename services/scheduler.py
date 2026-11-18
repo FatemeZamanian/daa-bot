@@ -79,7 +79,16 @@ async def _wait_and_post(bot: Bot, product_id: int, scheduled_at: datetime) -> N
         product = await product_service.get_product(product_id)
         if product is None or product.posted:
             return
-        await product_service.post_to_group(bot, product)
+        # خطای موقتیِ تلگرام/شبکه نباید باعث بشه محصول تا ری‌استارتِ بعدیِ ربات اصلاً پست نشه
+        for attempt in range(1, 4):
+            try:
+                await product_service.post_to_group(bot, product)
+                break
+            except Exception:
+                if attempt == 3:
+                    raise
+                logger.warning("پست محصول #%s (تلاش %s از ۳) شکست خورد؛ دوباره تلاش میشه", product_id, attempt, exc_info=True)
+                await asyncio.sleep(30 * attempt)
         if product.expires_at:
             expires_at = product.expires_at
             if expires_at.tzinfo is None:

@@ -8,23 +8,30 @@ def card_toggle_keyboard(card_id: int, *, is_active: bool) -> InlineKeyboardMark
     )
 
 
-def receipt_verify_keyboard(order_ids: list[int]) -> InlineKeyboardMarkup:
-    ids_str = ",".join(str(i) for i in order_ids)
+def receipt_verify_keyboard(user_id: int, invoice_message_id: int) -> InlineKeyboardMarkup:
+    """
+    دکمه‌های تایید/ردِ رسید. callback_data بر اساس «شناسه‌ی فاکتور» (کاربر + پیام فاکتور) ساخته میشه،
+    نه لیستِ آیدیِ سفارش‌ها: تلگرام callback_data رو به ۶۴ بایت محدود می‌کنه و یک فاکتورِ ۱۰ تا ۱۲
+    آیتمی با لیستِ آیدی‌ها از این سقف رد میشد و ارسالِ رسید برای مشتری خطا می‌داد.
+    (هندلرها فرمتِ قدیمیِ «receipt_ok:1,2,3» رو هم برای دکمه‌های قبلاً ارسال‌شده می‌فهمن.)
+    """
+    ref = f"{user_id}:{invoice_message_id}"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="✅ تایید", callback_data=f"receipt_ok:{ids_str}"),
-                InlineKeyboardButton(text="❌ رد", callback_data=f"receipt_no:{ids_str}"),
+                InlineKeyboardButton(text="✅ تایید", callback_data=f"receipt_ok:{ref}"),
+                InlineKeyboardButton(text="❌ رد", callback_data=f"receipt_no:{ref}"),
             ]
         ]
     )
 
 
-def receipt_reissue_keyboard(order_ids: list[int]) -> InlineKeyboardMarkup:
+def receipt_reissue_keyboard(user_id: int, invoice_message_id: int) -> InlineKeyboardMarkup:
     """بعد از رد شدنِ رسید: دکمه‌ی صدورِ مجددِ همون فاکتور (بدون جریمه)."""
-    ids_str = ",".join(str(i) for i in order_ids)
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🔁 صدور مجدد", callback_data=f"receipt_re:{ids_str}")]]
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🔁 صدور مجدد", callback_data=f"receipt_re:{user_id}:{invoice_message_id}")]
+        ]
     )
 
 

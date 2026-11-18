@@ -238,20 +238,37 @@ async def handle_receipt(message: Message):
     """
     وقتی کاربر روی پیامِ فاکتور Reply می‌کنه و عکس/فایل رسید رو می‌فرسته، این هندلر
     سفارش(های) مرتبط رو پیدا می‌کنه، رسید رو به گروه/کانالِ همون کارت فوروارد می‌کنه
-    و وضعیت پرداخت رو paid می‌کنه.
+    و سفارش‌ها رو به مرحله‌ی «رسید ارسال شد» می‌بره.
     اگه پیامِ ریپلای‌شده به هیچ فاکتوری مرتبط نباشه، این هندلر کاری نمی‌کنه (سکوت می‌کنه)
     تا مزاحم بقیه‌ی استفاده‌های عادی از ریپلای در پیوی نشه.
+
+    تغییرات نسبت به نسخه‌ی قبل:
+      - سفارش‌ها «قبل از» فوروارد به‌صورت اتمیک رزرو میشن؛ پس اگه مشتری دو عکس پشت‌سرهم بفرسته،
+        رسید فقط یک‌بار به گروه کارت میره (قبلاً دو بار با دو دکمه‌ی تایید می‌رفت).
+      - اگه فوروارد شکست بخوره، رزرو برمی‌گرده و مشتری می‌تونه دوباره بفرسته.
+      - سفارش‌های لغوشده تو مبلغِ کلِ رسید حساب نمیشن.
     """
-    orders = await order_service.find_invoiced_orders_by_message(
-        message.from_user.id, message.reply_to_message.message_id
-    )
+    ref_message_id = message.reply_to_message.message_id
+    orders = await order_service.claim_invoice_for_receipt(message.from_user.id, ref_message_id)
     if not orders:
+        # شاید رسیدِ همین فاکتور قبلاً رسیده؛ در این حالت به مشتری بگیم، نه اینکه ساکت بمونیم
+        existing = await order_service.get_orders_by_invoice(message.from_user.id, ref_message_id)
+        if existing and all(o.stage >= order_service.STAGE_RECEIPT_SENT for o in existing):
+            if any(o.payment_mark == "rejected" for o in existing):
+                await message.answer("رسیدِ قبلیِ این فاکتور رد شده؛ منتظر بمونید تا فاکتورِ جدید براتون ارسال بشه.")
+            elif all(o.payment_mark == "verified" for o in existing):
+                await message.answer("✅ پرداختِ این فاکتور قبلاً تایید شده.")
+            else:
+                await message.answer("رسیدِ این فاکتور قبلاً دریافت شده و در حال بررسیه ✅")
         return
+
+    order_ids = [o.id for o in orders]
 
     from services import card_service
 
     card = await card_service.get_card(orders[0].card_id)
     if card is None:
+        await order_service.release_receipt_claim(order_ids)
         await message.answer("⚠️ کارتِ این فاکتور دیگه در دسترس نیست، لطفاً با پشتیبانی تماس بگیرید.")
         return
 
@@ -284,7 +301,9 @@ async def handle_receipt(message: Message):
     try:
         await message.forward(card.chat_id)
         await message.bot.send_message(
-            card.chat_id, caption, reply_markup=receipt_verify_keyboard([o.id for o in orders])
+            card.chat_id,
+            caption,
+            reply_markup=receipt_verify_keyboard(message.from_user.id, ref_message_id),
         )
     except Exception:
         logger.exception(
@@ -292,10 +311,10 @@ async def handle_receipt(message: Message):
             card.chat_id,
             card.title,
         )
+        await order_service.release_receipt_claim(order_ids)
         await message.answer(
             "⚠️ مشکلی در ارسال رسید پیش اومد. لطفاً دوباره امتحان کنید یا با پشتیبانی تماس بگیرید."
         )
         return
 
-    await order_service.mark_orders_paid([o.id for o in orders])
     await message.answer("✅ رسیدتون دریافت شد و برای بررسی ارسال شد. ممنون از خریدتون 🌸")

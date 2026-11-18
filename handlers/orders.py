@@ -128,8 +128,16 @@ async def order_combo_selected(callback: CallbackQuery):
     colors = product_service.get_colors(product)
     sizes = product_service.get_sizes(product)
 
-    color = colors[int(color_idx)] if color_idx != "-" else None
-    size = sizes[int(size_idx)] if size_idx != "-" else None
+    try:
+        color = colors[int(color_idx)] if color_idx != "-" else None
+        size = sizes[int(size_idx)] if size_idx != "-" else None
+    except (IndexError, ValueError):
+        # ادمین بعد از پست‌شدن، رنگ/سایزهای محصول رو ویرایش کرده و این دکمه کهنه‌ست
+        await callback.answer(
+            "گزینه‌های این محصول تغییر کرده. پست به‌روز شد، لطفاً دوباره انتخاب کنید.", show_alert=True
+        )
+        await refresh_product_message(callback.bot, product_id)
+        return
 
     status, dm_ok = await _finalize_order(
         callback.bot, product_id, user, color, size

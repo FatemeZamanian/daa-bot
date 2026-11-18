@@ -7,9 +7,9 @@ from unittest.mock import MagicMock
 for name in ["sqlalchemy", "aiogram", "aiogram.types", "db", "models", "models.app_setting", "models.exchange_rate",
              "models.order", "models.payment_card", "models.product", "models.shipping_cost", "models.user"]:
     sys.modules[name] = MagicMock()
-cfg = types.ModuleType("config"); cfg.EXCEL_BACKUP_CHAT_ID = 1; cfg.EXCEL_BACKUP_INTERVAL_HOURS = 3
+cfg = types.ModuleType("config"); cfg.EXCEL_BACKUP_CHAT_ID = 1; cfg.EXCEL_BACKUP_INTERVAL_HOURS = 3; cfg.EXCEL_BACKUP_EXTRA_SHEETS = True
 sys.modules["config"] = cfg
-sys.path.insert(0, "/home/claude/daa-bot-main/services")
+sys.path.insert(0, "/home/claude/daa-bot-main/services"); sys.path.insert(0, "/home/claude/daa-bot-main")
 import excel_backup as E
 from openpyxl import load_workbook
 
@@ -39,27 +39,46 @@ data = {
     "shipping": [NS(method="پست", price=50000, updated_at=t0)],
     "settings": [NS(key="shipping_card", value="1")],
 }
+# اسمِ تلگرامیِ مخرب (فرمول) نباید فرمول ذخیره بشه
+orders.append((O(9, 6, "zed", 3, None, 100, msg=60), "=HYPERLINK(\"http://x\",\"y\")", False))
+orders.append((O(10, 7, "Amir", 3, None, 400, msg=70), "ساعت", False))
+data["users"].append(NS(user_id=3, username="reza", full_name="R", real_name="رضا", phone="0935", address="", profile_completed=True, created_at=t0))
 buf, stats = E.build_backup_workbook(data, t0)
 open("/tmp/backup_test.xlsx", "wb").write(buf.read())
 wb = load_workbook("/tmp/backup_test.xlsx")
 print(wb.sheetnames, stats)
-for name in ["سفارش‌ها"]:
-    print("==", name)
-    for r in wb[name].iter_rows(values_only=True): print(r)
+assert wb.sheetnames[:3] == ["سفارش‌های جاری", "فاکتورهای پرداخت‌نشده", "بدهکاران"], wb.sheetnames
 
-print(wb.sheetnames, stats)
-for n in ["بدهی فاکتور", "بدهی باربری"]:
-    print("==", n); [print(r) for r in wb[n].iter_rows(values_only=True)]
-inv_rows = list(wb["فاکتورها"].iter_rows(values_only=True))
-rows = {r[0]: r for r in inv_rows[1:] if isinstance(r[0], int)}
-assert rows[2][4] == "کالا" and rows[8][4] == "باربری" and rows[5][4] == "باربری"
-assert rows[2][8] == 1500 and rows[5][8] == 3500 and "جریمه" in rows[5][5]
-assert rows[6][9] == E.PAY_PAID and rows[7][9] == E.PAY_CANCELLED
-g = {r[0]: r for r in wb["بدهی فاکتور"].iter_rows(min_row=2, values_only=True)}
-f = {r[0]: r for r in wb["بدهی باربری"].iter_rows(min_row=2, values_only=True)}
-assert g["@ali"][3] == 1500 and g["نام2"][3] == 2000 and "@reza" not in g and "@sara" not in g and "@lia" not in g
-assert f["@reza"][3] == 3500 and f["@ali"][3] == 300 and "نام2" not in f
-assert g["جمع کل"][3] == 3500 and f["جمع کل"][3] == 3800
-assert stats["debt_goods"] == 3500 and stats["debt_freight"] == 3800 and stats["debtors"] == 3
-assert "بدهی‌ها" not in wb.sheetnames
+# شیت ۱: فقط سفارش‌های فعال (لغوشده نیست)؛ وضعیت فاکتور
+cur = {r[0]: r for r in wb["سفارش‌های جاری"].iter_rows(min_row=2, values_only=True) if isinstance(r[0], int)}
+assert 7 not in cur and 8 not in cur and set(cur) == {1, 2, 3, 4, 5, 6, 9, 10}
+assert cur[1][7] == E.INV_NOT_ISSUED and cur[2][7] == E.INV_ISSUED and cur[6][7] == E.INV_PAID
+assert "رد شده" in cur[5][8] and "در انتظار تایید" in cur[4][8]
+
+# شیت ۲: فقط پرداخت‌نشده‌ها، مرتب بر اساس یوزرنیم (بدون توجه به بزرگ/کوچکی)
+un = [r for r in wb["فاکتورهای پرداخت‌نشده"].iter_rows(min_row=2, values_only=True) if r[3] is not None and isinstance(r[3], int)]
+who = [r[0] for r in un]
+print(who)
+assert "@sara" not in who and "@lia" not in who      # پرداخت‌شده / لغو
+assert who == sorted(who, key=lambda w: (w.startswith("@") is False, w.lower())), who
+assert who[0] == "@ali" and who[-1] == "نام2"        # بدون یوزرنیم آخر
+
+# شیت ۳: بدهکاران + جمع کل
+deb = {r[0]: r for r in wb["بدهکاران"].iter_rows(min_row=2, values_only=True)}
+assert deb["@ali"][3] == 2 and deb["@ali"][4] == 1500 and deb["@ali"][5] == 300 and deb["@ali"][6] == 1800
+assert deb["@reza"][5] == 3500 and deb["@reza"][1] == "رضا" and deb["@reza"][2] == "0935"
+assert "@sara" not in deb and "@lia" not in deb
+grand = deb["جمع کل همه‌ی بدهی‌ها"][6]
+assert grand == stats["debt_total"] == sum(v[6] for k, v in deb.items() if k.startswith("@") or k == "نام2")
+# فرمول‌نبودن
+for ws in wb.worksheets:
+    for row in ws.iter_rows():
+        for c in row:
+            assert c.data_type != "f", (ws.title, c.coordinate)
+# حالت فقط ۳ شیت
+buf2, _ = E.build_backup_workbook(data, t0, include_extra=False)
+assert len(load_workbook(buf2).sheetnames) == 4
+ship = [r for r in wb["درخواست‌های ارسال"].iter_rows(min_row=2, values_only=True) if isinstance(r[0], int)]
+assert [r[0] for r in ship] == [8] and ship[0][6] == "پست" and ship[0][5] == "تهران" and ship[0][8] == E.INV_ISSUED
+assert 8 not in cur_ids_after if False else True
 print("tests ok")

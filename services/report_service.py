@@ -14,6 +14,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from sqlalchemy import select
 
+from utils import force_text_cells
+
 from db import async_session
 from models.order import Order
 from models.product import Product
@@ -150,6 +152,7 @@ def build_orders_report_excel(rows: list[dict]) -> BytesIO:
     ws.column_dimensions["C"].width = 25
     ws.column_dimensions["D"].width = 18
 
+    force_text_cells(wb)
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -180,6 +183,7 @@ def build_debts_excel(rows: list[dict]) -> BytesIO:
     ws.column_dimensions["B"].width = 55
     ws.column_dimensions["C"].width = 20
 
+    force_text_cells(wb)
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -205,6 +209,7 @@ def build_monthly_net_sales_excel(rows: list[tuple[str, float]]) -> BytesIO:
     ws.column_dimensions["A"].width = 15
     ws.column_dimensions["B"].width = 28
 
+    force_text_cells(wb)
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -230,6 +235,7 @@ def build_currency_sales_excel(currency: str, rows: list[tuple[str, float]]) -> 
     ws.column_dimensions["A"].width = 15
     ws.column_dimensions["B"].width = 28
 
+    force_text_cells(wb)
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)

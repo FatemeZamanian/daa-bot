@@ -5,6 +5,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 
 from config import ADMIN_IDS
 from services import order_service, product_service
+from utils import parse_amount
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی
@@ -33,6 +34,20 @@ class FreightInvoice(StatesGroup):
     price = State()
     card = State()
     username = State()
+
+
+async def _cleanup_unissued(order_ids: list[int], result: dict) -> list[int]:
+    """
+    سفارش‌هایی که برای محصولِ مخفیِ فاکتور (کالای متفرقه/باربری) ساخته شدن ولی فاکتورشون ارسال نشد
+    (مثلاً کاربر ربات رو بلاک کرده یا نرخ ارز نبوده) هیچ‌وقت تو لیستِ «تایید و صدور فاکتور» نمیان؛
+    اگه بمونن برای همیشه به‌عنوان «سفارش فعالِ فاکتورنشده» تو گزارش‌ها می‌مونن. پاکشون می‌کنیم؛
+    ادمین بعد از رفعِ مشکل فاکتور رو دوباره می‌سازه.
+    """
+    invoiced_ids = {o.id for o in result["invoiced"]}
+    leftover = [i for i in order_ids if i not in invoiced_ids]
+    if leftover:
+        await order_service.delete_orders(leftover)
+    return leftover
 
 
 def _order_text(order, product_title: str) -> str:
@@ -149,8 +164,16 @@ async def cancel_order_callback(callback: CallbackQuery):
     except Exception:
         pass
 
-    await callback.message.edit_text(callback.message.text + "\n\n❌ لغو شد توسط ادمین.")
-    await callback.answer("سفارش لغو شد ✅")
+    note = "\n\n❌ لغو شد توسط ادمین."
+    alert = None
+    if order.stage >= order_service.STAGE_INVOICE_SENT:
+        # فاکتورِ مشتری با مبلغِ قبلی سرِ جاشه؛ باید دستی اصلاح/هماهنگ بشه
+        note += "\n⚠️ این سفارش قبلاً فاکتور شده بود؛ مبلغِ فاکتورِ ارسال‌شده برای مشتری اصلاح نشد."
+        if order.payment_mark == "verified":
+            note += "\n⚠️ رسیدِ این سفارش تایید شده بود (پرداخت‌شده) — در صورت نیاز استرداد رو دستی هماهنگ کن."
+        alert = "سفارش لغو شد، ولی فاکتورِ ارسال‌شده‌ی مشتری اصلاح نشد (توضیح زیر پیام)."
+    await callback.message.edit_text(callback.message.text + note)
+    await callback.answer(alert or "سفارش لغو شد ✅", show_alert=bool(alert))
 
 
 @router.callback_query(F.data.startswith("admin_edit_order:"))
@@ -491,7 +514,11 @@ async def send_invoice_photo_invalid(message: Message):
 
 @router.message(SendInvoice.title)
 async def send_invoice_title(message: Message, state: FSMContext):
-    await state.update_data(title=message.text.strip())
+    title = (message.text or "").strip()
+    if not title:
+        await message.answer("لطفاً عنوان رو به‌صورت متن بفرست.")
+        return
+    await state.update_data(title=title)
     await state.set_state(SendInvoice.currency)
 
     from keyboards.products import CURRENCIES
@@ -532,11 +559,9 @@ async def send_invoice_currency(callback: CallbackQuery, state: FSMContext):
 
 @router.message(SendInvoice.price)
 async def send_invoice_price(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "")
-    try:
-        price = float(text)
-    except ValueError:
-        await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
+    price = parse_amount(message.text)
+    if price is None:
+        await message.answer("مبلغ نامعتبره. فقط یک عدد مثبت بفرست، مثلاً: 500000")
         return
 
     await state.update_data(price=price)
@@ -577,7 +602,7 @@ async def send_invoice_card(callback: CallbackQuery, state: FSMContext):
 
 @router.message(SendInvoice.usernames)
 async def send_invoice_usernames(message: Message, state: FSMContext):
-    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
+    raw_lines = [line.strip().lstrip("@") for line in (message.text or "").splitlines()]
     usernames = [u for u in raw_lines if u]
     if not usernames:
         await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
@@ -635,10 +660,18 @@ async def send_invoice_usernames(message: Message, state: FSMContext):
 
     rate_override = None  # همیشه از نرخ ذخیره‌شده‌ی فعلی استفاده میشه، نه ورودی دستی
     result = await order_service.confirm_orders_and_invoice(order_ids, message.bot, rate_override=rate_override)
+    leftover = await _cleanup_unissued(order_ids, result)
 
     lines = []
     if result["invoiced"]:
         lines.append(f"✅ فاکتور برای {len(result['invoiced'])} نفر ارسال شد.")
+    if result["skipped_no_rate"]:
+        lines.append(
+            f"⚠️ {len(result['skipped_no_rate'])} سفارش رد شد چون نرخِ ارزِ «{data['currency']}» ثبت نشده. "
+            "اول از «💱 نرخ ارز» نرخ رو ثبت کن و فاکتور رو دوباره بساز."
+        )
+    if result["skipped_no_card"]:
+        lines.append(f"⚠️ {len(result['skipped_no_card'])} سفارش بدون کارتِ مشخص‌شده رد شدن.")
     if not_found:
         lines.append(
             f"⚠️ {len(not_found)} یوزرنیم پیدا نشد (احتمالاً /start نزدن): "
@@ -684,11 +717,9 @@ async def freight_photo_invalid(message: Message):
 
 @router.message(FreightInvoice.price)
 async def freight_price(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "")
-    try:
-        price = float(text)
-    except ValueError:
-        await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
+    price = parse_amount(message.text)
+    if price is None:
+        await message.answer("مبلغ نامعتبره. فقط یک عدد مثبت بفرست، مثلاً: 500000")
         return
 
     await state.update_data(price=price)
@@ -729,7 +760,7 @@ async def freight_card(callback: CallbackQuery, state: FSMContext):
 
 @router.message(FreightInvoice.username)
 async def freight_username(message: Message, state: FSMContext):
-    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
+    raw_lines = [line.strip().lstrip("@") for line in (message.text or "").splitlines()]
     usernames = list(dict.fromkeys(u for u in raw_lines if u))
     if not usernames:
         await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
@@ -793,6 +824,7 @@ async def freight_username(message: Message, state: FSMContext):
         return
 
     result = await order_service.confirm_orders_and_invoice(order_ids, message.bot)
+    await _cleanup_unissued(order_ids, result)
 
     lines = []
     if result["invoiced"]:

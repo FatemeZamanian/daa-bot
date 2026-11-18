@@ -8,6 +8,7 @@ from aiogram.types import CallbackQuery, Message
 
 from keyboards.cards import receipt_reissue_keyboard
 from services import order_service
+from utils import parse_amount
 
 router = Router()
 
@@ -22,6 +23,19 @@ class ReissueInvoice(StatesGroup):
 # می‌تونه رسید رو تایید/رد کنه
 
 
+async def _resolve_order_ids(data: str) -> list[int]:
+    """
+    فرمتِ جدید: «<prefix>:<user_id>:<invoice_message_id>» (سفارش‌ها از دیتابیس پیدا میشن)
+    فرمتِ قدیمی: «<prefix>:1,2,3» (برای دکمه‌هایی که قبل از این آپدیت تو گروه‌ها فرستاده شدن)
+    """
+    payload = data.split(":", 1)[1]
+    parts = payload.split(":")
+    if len(parts) == 2:
+        orders = await order_service.get_orders_by_invoice(int(parts[0]), int(parts[1]))
+        return [o.id for o in orders]
+    return [int(x) for x in payload.split(",") if x]
+
+
 @router.callback_query(F.data.startswith("receipt_ok:"))
 async def receipt_verify(callback: CallbackQuery):
     await _handle_receipt_mark(callback, mark="verified", label="✅ تایید شد")
@@ -34,8 +48,7 @@ async def receipt_reject(callback: CallbackQuery):
 
 async def _handle_receipt_mark(callback: CallbackQuery, *, mark: str, label: str) -> None:
     try:
-        ids_str = callback.data.split(":", 1)[1]
-        order_ids = [int(x) for x in ids_str.split(",") if x]
+        order_ids = await _resolve_order_ids(callback.data)
     except (IndexError, ValueError):
         await callback.answer("داده‌ی نامعتبر.", show_alert=True)
         return
@@ -45,6 +58,15 @@ async def _handle_receipt_mark(callback: CallbackQuery, *, mark: str, label: str
         return
 
     updated_orders = await order_service.set_payment_mark(order_ids, mark)
+    if not updated_orders:
+        # دکمه‌ی کهنه: فاکتور دوباره صادر شده، سفارش لغو شده یا رسیدش دیگه در انتظارِ بررسی نیست
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        await callback.answer("این رسید دیگه در انتظارِ بررسی نیست (شاید فاکتور دوباره صادر یا سفارش لغو شده).", show_alert=True)
+        return
+    order_ids = [o.id for o in updated_orders]
 
     # ممکنه سفارش‌های یک رسید به چند محصول (و در نتیجه چند پیامِ کانال تاییدی) مربوط باشن
     confirm_message_ids = {o.confirm_message_id for o in updated_orders if o.confirm_message_id}
@@ -56,7 +78,10 @@ async def _handle_receipt_mark(callback: CallbackQuery, *, mark: str, label: str
     )
     status_line = f"{label} — توسط {who}"
     # بعد از رد شدن، دکمه‌ی «صدور مجدد» می‌مونه؛ بعد از تایید دکمه‌ای نمی‌مونه
-    markup = receipt_reissue_keyboard(order_ids) if mark == "rejected" else None
+    first = updated_orders[0]
+    markup = (
+        receipt_reissue_keyboard(first.user_id, first.invoice_message_id) if mark == "rejected" else None
+    )
     try:
         if callback.message.caption is not None:
             new_caption = f"{callback.message.caption}\n\n{status_line}"
@@ -78,7 +103,7 @@ async def receipt_reissue(callback: CallbackQuery, state: FSMContext):
     (چون تو گروه/کانال نمی‌شه ورودیِ متنی گرفت). ۰ یعنی بدون جریمه.
     """
     try:
-        order_ids = [int(x) for x in callback.data.split(":", 1)[1].split(",") if x]
+        order_ids = await _resolve_order_ids(callback.data)
     except (IndexError, ValueError):
         await callback.answer("داده‌ی نامعتبر.", show_alert=True)
         return
@@ -130,9 +155,7 @@ async def receipt_reissue(callback: CallbackQuery, state: FSMContext):
 
 
 def _parse_amount(text: str) -> float | None:
-    trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-    cleaned = text.strip().translate(trans).replace(",", "").replace("٬", "")
-    return float(cleaned) if cleaned.isdigit() else None
+    return parse_amount(text, allow_zero=True)
 
 
 @router.message(StateFilter(ReissueInvoice.penalty), F.chat.type == "private", F.text)

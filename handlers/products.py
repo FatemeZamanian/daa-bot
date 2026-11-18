@@ -16,6 +16,7 @@ from keyboards.products import (
     edit_currency_keyboard,
 )
 from services import product_service, scheduler
+from utils import parse_amount
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی - این جلوی نشتِ فلوی افزودن محصول داخل گروه رو می‌گیره
@@ -72,10 +73,9 @@ async def get_currency(callback: CallbackQuery, state: FSMContext):
 # ---------- مرحله قیمت ----------
 @router.message(AddProduct.price)
 async def get_price(message: Message, state: FSMContext):
-    try:
-        price = float(message.text.replace(",", "").strip())
-    except ValueError:
-        await message.answer("لطفا فقط عدد وارد کنید. مثال: 250")
+    price = parse_amount(message.text)
+    if price is None:
+        await message.answer("لطفا فقط یک عدد مثبت وارد کنید. مثال: 250")
         return
 
     await state.update_data(price=price)
@@ -570,10 +570,9 @@ async def edit_product_card(callback: CallbackQuery, state: FSMContext):
 
 @router.message(EditProduct.price)
 async def edit_price(message: Message, state: FSMContext):
-    try:
-        price = float(message.text.replace(",", "").strip())
-    except ValueError:
-        await message.answer("لطفا فقط عدد وارد کنید. مثال: 250")
+    price = parse_amount(message.text)
+    if price is None:
+        await message.answer("لطفا فقط یک عدد مثبت وارد کنید. مثال: 250")
         return
 
     data = await state.get_data()

@@ -25,6 +25,10 @@ router.callback_query.filter(F.message.chat.type == "private")
 
 _METHODS = {"post": "پست", "mahex": "ماهکس"}
 
+# کاربرهایی که همین الان فاکتورِ ارسالشون در حال ساخته‌شدنه. دو کلیکِ پشت‌سرهم (قبل از اینکه دکمه‌ها
+# برداشته بشن) قبلاً دو فاکتورِ هزینه‌ی ارسال می‌ساخت.
+_in_progress: set[int] = set()
+
 
 async def send_shipping_options(bot, chat_id: int) -> None:
     """گزینه‌های نوع ارسال (پست/ماهکس) به‌همراه هزینه‌شون رو برای کاربر می‌فرسته."""
@@ -90,6 +94,17 @@ async def customer_pick_shipping_method(callback: CallbackQuery, state: FSMConte
         await callback.answer()
         return
 
+    if callback.from_user.id in _in_progress:
+        await callback.answer("⏳ فاکتورتون در حال آماده‌سازیه، چند لحظه صبر کنید.", show_alert=True)
+        return
+    _in_progress.add(callback.from_user.id)
+    try:
+        await _create_shipping_invoice(callback, label)
+    finally:
+        _in_progress.discard(callback.from_user.id)
+
+
+async def _create_shipping_invoice(callback: CallbackQuery, label: str) -> None:
     cost = await shipping_service.get_cost(label)
     if cost is None:
         await callback.answer("هزینه‌ی این روش هنوز تنظیم نشده.", show_alert=True)
@@ -100,7 +115,7 @@ async def customer_pick_shipping_method(callback: CallbackQuery, state: FSMConte
         await callback.answer("فعلاً امکان صدور فاکتور نیست. لطفاً با پشتیبانی تماس بگیرید.", show_alert=True)
         return
 
-    # جلوگیری از کلیک دوباره (دوبار فاکتور نخوره)
+    # دکمه‌ها رو برمی‌داریم تا دوباره کلیک نشن
     try:
         await callback.message.edit_text(f"✅ نوع ارسال: {label}\nدر حال آماده‌سازیِ فاکتورتون...")
     except Exception:
@@ -129,4 +144,8 @@ async def customer_pick_shipping_method(callback: CallbackQuery, state: FSMConte
         await callback.message.answer("⚠️ مشکلی تو ثبت درخواست پیش اومد، دوباره امتحان کنید.")
         return
 
-    await order_service.confirm_orders_and_invoice([order.id], callback.bot)
+    result = await order_service.confirm_orders_and_invoice([order.id], callback.bot)
+    if not result["invoiced"]:
+        # سفارشِ نیمه‌کاره‌ی محصولِ مخفی هیچ‌وقت تو لیستِ تاییدِ ادمین نمیاد؛ پاکش می‌کنیم تا بی‌صاحب نمونه
+        await order_service.delete_orders([order.id])
+        await callback.message.answer("⚠️ ارسالِ فاکتور با مشکل مواجه شد. لطفاً چند لحظه بعد دوباره امتحان کنید.")

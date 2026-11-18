@@ -14,7 +14,8 @@ class EnsureUserRegistered(BaseMiddleware):
     """
 
     def __init__(self) -> None:
-        self._seen: set[int] = set()
+        # آخرین (یوزرنیم، نام) ثبت‌شده برای هر کاربر؛ اگه عوض بشه دوباره تو دیتابیس به‌روز میشه
+        self._seen: dict[int, tuple] = {}
 
     async def __call__(self, handler, event, data):
         user = getattr(event, "from_user", None)
@@ -22,10 +23,13 @@ class EnsureUserRegistered(BaseMiddleware):
             event.message.chat if isinstance(event, CallbackQuery) and event.message else None
         )
         if user and not user.is_bot and chat is not None and chat.type == "private":
-            if user.id not in self._seen:
+            snapshot = (user.username, user.full_name)
+            # قبلاً فقط «اولین تعامل» ثبت می‌شد و تغییرِ یوزرنیم تا ری‌استارتِ بعدی تو دیتابیس نمی‌نشست؛
+            # در نتیجه صدورِ فاکتور با یوزرنیمِ جدید «پیدا نشد» می‌داد یا به یوزرنیمِ قدیمی می‌رفت.
+            if self._seen.get(user.id) != snapshot:
                 try:
                     await user_service.ensure_user(user.id, user.username, user.full_name)
-                    self._seen.add(user.id)
+                    self._seen[user.id] = snapshot
                 except Exception:
                     # ثبت کاربر نباید جلوی کارِ اصلیِ ربات رو بگیره
                     pass

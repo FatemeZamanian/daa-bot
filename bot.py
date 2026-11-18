@@ -3,7 +3,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, ErrorEvent
 
 from config import BOT_TOKEN, REDIS_URL
 from services.backup_sender import run_backup_sender
@@ -13,6 +13,26 @@ from db import init_db
 from services import product_service, scheduler
 
 from handlers import start, common, admin as admin_handlers, admin_menu, cards, products, active_products, admin_orders, unpaid_invoices, shipping_settings, freight_shipping, orders, rates, customer, receipt_verification, reports, pack_invoice
+
+
+logger = logging.getLogger(__name__)
+
+
+async def on_error(event: ErrorEvent) -> bool:
+    """
+    هر خطای مدیریت‌نشده‌ی هندلرها: لاگ میشه و به کاربر جواب داده میشه تا دکمه همیشه «در حال بارگذاری»
+    نمونه و ربات ساکت نشه (قبلاً فقط تو لاگ می‌اومد و کاربر هیچ واکنشی نمی‌دید).
+    """
+    logger.error("خطای مدیریت‌نشده در هندلر", exc_info=event.exception)
+    update = event.update
+    try:
+        if update.callback_query:
+            await update.callback_query.answer("⚠️ خطایی رخ داد. لطفاً دوباره تلاش کنید.", show_alert=True)
+        elif update.message and update.message.chat.type == "private":
+            await update.message.answer("⚠️ خطایی رخ داد. لطفاً دوباره تلاش کنید یا /cancel بزنید.")
+    except Exception:
+        pass
+    return True
 
 
 async def main():
@@ -29,6 +49,7 @@ async def main():
     else:
         storage = MemoryStorage()
     dp = Dispatcher(storage=storage)
+    dp.errors.register(on_error)
 
     # ثبتِ خودکارِ کاربرها با هر تعامل در پیوی (بدون نیاز به /start بعد از هر آپدیت)
     dp.message.outer_middleware(EnsureUserRegistered())

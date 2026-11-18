@@ -7,6 +7,7 @@ from config import ADMIN_IDS
 from services import card_service, shipping_service
 from keyboards.cards import card_select_keyboard
 from keyboards.admin import admin_main_menu
+from utils import parse_amount
 
 router = Router()
 router.message.filter(F.from_user.id.in_(ADMIN_IDS))
@@ -92,8 +93,8 @@ async def edit_shipping_cost(callback: CallbackQuery, state: FSMContext):
 
 @router.message(SetShippingCost.price)
 async def set_shipping_cost(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "").replace("٬", "")
-    if not text.isdigit():
+    value = parse_amount(message.text, allow_zero=True)
+    if value is None:
         await message.answer("لطفاً فقط عدد بفرست، مثلاً: 200000")
         return
 
@@ -101,5 +102,5 @@ async def set_shipping_cost(message: Message, state: FSMContext):
     method = data["method"]
     await state.clear()
 
-    await shipping_service.upsert_cost(method, float(text))
+    await shipping_service.upsert_cost(method, value)
     await message.answer(f"✅ هزینه‌ی «{method}» به‌روزرسانی شد.", reply_markup=admin_main_menu())

@@ -22,6 +22,15 @@ async def reports_menu(message: Message):
     )
 
 
+@router.callback_query(F.data == "report:full_excel")
+async def send_full_excel(callback: CallbackQuery):
+    """همون فایلِ اکسلِ دوره‌ای (۳ شیتِ اصلی + شیت‌های مرجع) رو همین الان برای خودِ ادمین می‌فرسته."""
+    from services import excel_backup
+
+    await callback.answer("⏳ در حال ساخت فایل...")
+    await excel_backup.send_excel_backup(callback.bot, chat_id=callback.from_user.id, record=False)
+
+
 @router.callback_query(F.data == "report:orders")
 async def send_orders_report(callback: CallbackQuery):
     await callback.answer("⏳ در حال ساخت فایل...")

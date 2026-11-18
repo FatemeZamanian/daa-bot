@@ -246,7 +246,32 @@ def is_expired(product: Product) -> bool:
     return now_local() >= expires
 
 
+# سقفِ طولِ متنِ یک پیام در تلگرام ۴۰۹۶ کاراکتره؛ کمی کمتر نگه می‌داریم
+TELEGRAM_TEXT_LIMIT = 4000
+
+
 async def build_caption(product: Product, buyers: list[str] | None = None) -> str:
+    """
+    کپشنِ پستِ محصول. اگه لیستِ سفارش‌دهنده‌ها اونقدر بلند بشه که از سقفِ تلگرام رد بشه، انتهای لیست با
+    «… و N نفر دیگر» کوتاه میشه. قبلاً در این حالت ویرایشِ پست خطا می‌داد (و بی‌صدا نادیده گرفته می‌شد)
+    و لیستِ سفارش‌ها تو گروه دیگه به‌روز نمی‌شد.
+    """
+    text = await _build_caption_text(product, buyers)
+    if len(text) <= TELEGRAM_TEXT_LIMIT or not buyers:
+        return text
+
+    lo, hi = 0, len(buyers)  # بزرگ‌ترین k که با buyers[:k] جا میشه
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        shown = buyers[:mid] + [f"… و {len(buyers) - mid} نفر دیگر"]
+        if len(await _build_caption_text(product, shown)) <= TELEGRAM_TEXT_LIMIT:
+            lo = mid
+        else:
+            hi = mid - 1
+    return await _build_caption_text(product, buyers[:lo] + [f"… و {len(buyers) - lo} نفر دیگر"])
+
+
+async def _build_caption_text(product: Product, buyers: list[str] | None = None) -> str:
     lines = [f"🛍 <b>{product.title}</b>", ""]
     if product.description:
         lines.append(product.description)

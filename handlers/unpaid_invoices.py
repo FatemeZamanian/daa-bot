@@ -14,6 +14,7 @@ from aiogram.types import (
 from config import ADMIN_IDS
 from services import order_service, product_service, report_service
 from keyboards.admin import admin_main_menu
+from utils import parse_amount
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی
@@ -235,12 +236,10 @@ async def ask_penalty_amount(callback: CallbackQuery, state: FSMContext):
 
 @router.message(ApplyPenalty.amount)
 async def apply_penalty_amount(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "").replace("٬", "")
-    if not text.isdigit():
+    penalty = parse_amount(message.text, allow_zero=True)
+    if penalty is None:
         await message.answer("لطفاً فقط عدد بفرستید (مثلاً 50000).")
         return
-
-    penalty = float(text)
     data = await state.get_data()
     await state.clear()
 
@@ -256,8 +255,8 @@ async def apply_penalty_amount(message: Message, state: FSMContext):
             await message.answer("این فاکتور دیگه پیدا نشد (شاید همین الان پرداخت شد).", reply_markup=admin_main_menu())
         else:
             await message.answer(
-                f"⚠️ جریمه برای {who} ثبت شد ولی ارسال فاکتورِ جدید به پیویش شکست خورد "
-                "(احتمالاً کاربر ربات رو بلاک کرده).",
+                f"⚠️ ارسال فاکتورِ جدید به پیویِ {who} شکست خورد (احتمالاً ربات رو بلاک کرده). "
+                "جریمه ثبت نشد و فاکتورِ قبلی دست‌نخورده موند؛ بعد از رفعِ مشکل دوباره امتحان کن.",
                 reply_markup=admin_main_menu(),
             )
         return

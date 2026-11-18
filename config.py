@@ -29,3 +29,8 @@ CONFIRM_CHANNEL_ID = int(os.getenv("CONFIRM_CHANNEL_ID", "0"))
 # فاکتورها، بدهی‌ها و ... بهش ارسال میشه. ربات باید تو اون کانال ادمین باشه. ۰ یعنی غیرفعال.
 EXCEL_BACKUP_CHAT_ID = int(os.getenv("EXCEL_BACKUP_CHAT_ID", "0"))
 EXCEL_BACKUP_INTERVAL_HOURS = float(os.getenv("EXCEL_BACKUP_INTERVAL_HOURS", "3"))
+
+# اگه ۱ باشه (پیش‌فرض)، علاوه بر ۳ شیتِ اصلی (سفارش‌های جاری / فاکتورهای پرداخت‌نشده / بدهکاران)
+# شیت‌های مرجع (همه‌ی فاکتورها، همه‌ی سفارش‌ها، کاربران، محصولات، تنظیمات) هم تو فایل میاد.
+# ۰ یعنی فقط شیت‌های اصلی.
+EXCEL_BACKUP_EXTRA_SHEETS = os.getenv("EXCEL_BACKUP_EXTRA_SHEETS", "1").strip().lower() not in ("0", "false", "no", "")

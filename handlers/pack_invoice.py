@@ -23,6 +23,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 
 from config import ADMIN_IDS
 from services import order_service, product_service
+from utils import parse_amount
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی
@@ -117,18 +118,20 @@ async def pack_invoice_photo_invalid(message: Message):
 @router.message(PackInvoice.title)
 async def pack_invoice_title(message: Message, state: FSMContext):
     data = await state.get_data()
-    await state.update_data(title=message.text.strip())
+    title = (message.text or "").strip()
+    if not title:
+        await message.answer("لطفاً عنوان رو به‌صورت متن بفرست.")
+        return
+    await state.update_data(title=title)
     await state.set_state(PackInvoice.price)
     await message.answer(f"قیمتِ این آیتم رو به {data['currency']} بفرست (فقط عدد):")
 
 
 @router.message(PackInvoice.price)
 async def pack_invoice_price(message: Message, state: FSMContext):
-    text = message.text.strip().replace(",", "")
-    try:
-        price = float(text)
-    except ValueError:
-        await message.answer("مبلغ نامعتبره. فقط عدد بفرست، مثلاً: 500000")
+    price = parse_amount(message.text)
+    if price is None:
+        await message.answer("مبلغ نامعتبره. فقط یک عدد مثبت بفرست، مثلاً: 500000")
         return
 
     await state.update_data(price=price)
@@ -169,7 +172,7 @@ async def pack_invoice_card(callback: CallbackQuery, state: FSMContext):
 
 @router.message(PackInvoice.usernames)
 async def pack_invoice_usernames(message: Message, state: FSMContext):
-    raw_lines = [line.strip().lstrip("@") for line in message.text.splitlines()]
+    raw_lines = [line.strip().lstrip("@") for line in (message.text or "").splitlines()]
     usernames = [u for u in raw_lines if u]
     if not usernames:
         await message.answer("هیچ یوزرنیمی پیدا نکردم. دوباره بفرست، هر کدوم تو یک خط جدا.")
@@ -269,6 +272,12 @@ async def pack_invoice_finish(callback: CallbackQuery, state: FSMContext):
 
     result = await order_service.confirm_orders_and_invoice(order_ids, callback.bot, rate_override=None)
 
+    # سفارش‌های محصولاتِ مخفیِ پک که فاکتورشون ارسال نشد هیچ‌وقت تو لیستِ تایید نمیان؛ پاکشون می‌کنیم
+    invoiced_ids = {o.id for o in result["invoiced"]}
+    leftover = [i for i in order_ids if i not in invoiced_ids]
+    if leftover:
+        await order_service.delete_orders(leftover)
+
     lines = [f"🎁 پک با {items_count} آیتم پردازش شد."]
     if result["invoiced"]:
         invoiced_users = {o.user_id for o in result["invoiced"]}
@@ -287,11 +296,13 @@ async def pack_invoice_finish(callback: CallbackQuery, state: FSMContext):
         lines.append(f"⚠️ {len(result['skipped_no_card'])} سفارش بدون کارتِ مشخص‌شده رد شدن.")
     if result["skipped_no_rate"]:
         lines.append(
-            f"⚠️ {len(result['skipped_no_rate'])} سفارش به‌خاطر نبودِ نرخ ارز رد شدن. "
-            "از «💱 نرخ ارز» یه نرخ براش ثبت کن و از «🧾 فاکتورهای پرداخت‌نشده» دوباره امتحان کن."
+            f"⚠️ {len(result['skipped_no_rate'])} سفارش به‌خاطر نبودِ نرخ ارز رد (و حذف) شدن. "
+            "از «💱 نرخ ارز» نرخ رو ثبت کن و فاکتورِ پک رو دوباره بساز."
         )
     if result["failed_dm"]:
         total_failed = sum(len(orders) for _, orders in result["failed_dm"])
-        lines.append(f"⚠️ ارسال فاکتور به پیویِ {total_failed} نفر شکست خورد.")
+        lines.append(
+            f"⚠️ ارسال فاکتور به پیویِ {total_failed} سفارش شکست خورد (حذف شدن؛ بعد از رفعِ مشکل دوباره بساز)."
+        )
 
     await callback.message.answer("\n\n".join(lines))

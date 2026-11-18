@@ -7,6 +7,7 @@ from config import ADMIN_IDS
 from keyboards.admin import admin_main_menu
 from keyboards.rates import rate_currency_keyboard
 from services import rate_service
+from utils import parse_amount
 
 router = Router()
 router.message.filter(F.from_user.id.in_(ADMIN_IDS))
@@ -45,11 +46,8 @@ async def pick_currency(callback: CallbackQuery, state: FSMContext):
 
 @router.message(SetRate.rate)
 async def save_rate(message: Message, state: FSMContext):
-    try:
-        rate = float(message.text.replace(",", "").replace("،", "").strip())
-        if rate <= 0:
-            raise ValueError
-    except (ValueError, AttributeError):
+    rate = parse_amount(message.text)
+    if rate is None:
         await message.answer("لطفا فقط عدد مثبت وارد کنید. مثال: 95000")
         return
 

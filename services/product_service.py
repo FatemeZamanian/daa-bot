@@ -171,6 +171,22 @@ async def get_all_products() -> list[Product]:
         return list(result.scalars().all())
 
 
+async def get_listed_products() -> list[Product]:
+    """
+    محصولاتی که تو «لیست محصولات» و «ویرایش محصول» ادمین نشون داده میشن.
+    محصولات مخفیِ سیستمی (هزینه‌ی باربری، هزینه‌ی ارسال پست/ماهکس، کالای متفرقه و آیتم‌های پک)
+    برای هر فاکتور خودکار ساخته میشن و فقط به‌عنوان رکوردِ فاکتور لازمن؛ نباید لیست رو شلوغ کنن.
+    (پاک‌شون نکن: سفارش‌ها و بدهی‌ها بهشون وصلن.)
+    """
+    async with async_session() as session:
+        result = await session.execute(
+            select(Product)
+            .where(Product.is_misc.is_(False), Product.is_freight.is_(False))
+            .order_by(Product.id.desc())
+        )
+        return list(result.scalars().all())
+
+
 async def get_live_products() -> list[Product]:
     """محصولاتی که پست شده‌اند و هنوز (از نظر زمانی) منقضی نشده‌اند - صرف‌نظر از
     غیرفعال‌بودنِ دستی یا تمام‌شدنِ ظرفیت؛ برای پنل «محصولات فعال» ادمین استفاده می‌شود."""

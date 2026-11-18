@@ -35,7 +35,7 @@ async def edit_product_start(message: Message, state: FSMContext):
     from keyboards.products import edit_products_keyboard
     from services import product_service
 
-    products = await product_service.get_all_products()
+    products = await product_service.get_listed_products()
     if not products:
         await message.answer("هنوز هیچ محصولی ثبت نشده است.")
         return
@@ -52,7 +52,7 @@ async def edit_product_start(message: Message, state: FSMContext):
 async def list_products(message: Message):
     from services import product_service
 
-    products = await product_service.get_all_products()
+    products = await product_service.get_listed_products()
     if not products:
         await message.answer("هنوز هیچ محصولی ثبت نشده است.")
         return

@@ -5,10 +5,11 @@ from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, ErrorEvent
 
-from config import BOT_TOKEN, REDIS_URL
+from config import ADMIN_IDS, BOT_TOKEN, REDIS_URL
 from services.backup_sender import run_backup_sender
 from services.excel_backup import run_excel_backup_sender
-from middlewares import EnsureUserRegistered
+from middlewares import AdminMenuResetState, EnsureUserRegistered
+from keyboards.admin import all_menu_texts
 from db import init_db
 from services import product_service, scheduler
 
@@ -54,6 +55,8 @@ async def main():
     # ثبتِ خودکارِ کاربرها با هر تعامل در پیوی (بدون نیاز به /start بعد از هر آپدیت)
     dp.message.outer_middleware(EnsureUserRegistered())
     dp.callback_query.outer_middleware(EnsureUserRegistered())
+    # باید بعد از middlewareِ FSMِ خودِ aiogram (که تو ساختِ Dispatcher ثبت میشه) بیاد
+    dp.update.outer_middleware(AdminMenuResetState(ADMIN_IDS, all_menu_texts()))
 
     # ترتیب ثبت روترها مهمه: هندلرهای ادمین قبل از هندلرهای عمومی کاربر بیان بهتره
     dp.include_router(start.router)

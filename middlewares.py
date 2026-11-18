@@ -34,3 +34,34 @@ class EnsureUserRegistered(BaseMiddleware):
                     # ثبت کاربر نباید جلوی کارِ اصلیِ ربات رو بگیره
                     pass
         return await handler(event, data)
+
+
+class AdminMenuResetState(BaseMiddleware):
+    """
+    وقتی ادمین یکی از دکمه‌های منوی اصلی/زیرمنوها رو می‌زنه، هر فلوی نیمه‌کاره‌ی قبلی (FSM) لغو میشه.
+
+    مشکل قبلی: هندلرهای حالتِ «عکس» (ساخت فاکتور، باربری، پک، افزودن محصول) هر پیامی رو می‌گیرن؛
+    اگه ادمین وسطِ اون فلوها رها کرده بود، زدنِ «💱 نرخ ارز» (یا هر دکمه‌ی دیگه‌ی منو) جواب
+    «لطفاً یک عکس بفرست» می‌گرفت و منو کار نمی‌کرد.
+
+    این middleware باید «بعد از» middlewareِ FSM خودِ aiogram ثبت بشه (بعد از ساختنِ Dispatcher).
+    """
+
+    def __init__(self, admin_ids, menu_texts: set[str]) -> None:
+        self._admin_ids = set(admin_ids)
+        self._menu_texts = menu_texts
+
+    async def __call__(self, handler, event, data):
+        msg = getattr(event, "message", None)
+        if (
+            msg is not None
+            and msg.text in self._menu_texts
+            and msg.from_user is not None
+            and msg.from_user.id in self._admin_ids
+            and msg.chat.type == "private"
+        ):
+            state = data.get("state")
+            if state is not None and data.get("raw_state") is not None:
+                await state.clear()
+                data["raw_state"] = None
+        return await handler(event, data)

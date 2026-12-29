@@ -36,6 +36,28 @@ class EnsureUserRegistered(BaseMiddleware):
         return await handler(event, data)
 
 
+class ProfileFormEscape(BaseMiddleware):
+    """
+    اگه کاربر وسط فرمِ نام/آدرس/تلفن یکی از دکمه‌های منو یا /start رو بزنه، فرم لغو میشه
+    تا متنِ دکمه به‌عنوان نام یا آدرس ذخیره نشه. باید بعد از ساختنِ Dispatcher ثبت بشه.
+    """
+
+    def __init__(self, menu_texts: set[str]) -> None:
+        self._menu_texts = menu_texts
+
+    async def __call__(self, handler, event, data):
+        msg = getattr(event, "message", None)
+        text = (msg.text or "") if msg is not None else ""
+        if (
+            (text in self._menu_texts or text.startswith("/start"))
+            and msg.chat.type == "private"
+            and (data.get("raw_state") or "").startswith("ProfileForm:")
+        ):
+            await data["state"].clear()
+            data["raw_state"] = None
+        return await handler(event, data)
+
+
 class AdminMenuResetState(BaseMiddleware):
     """
     وقتی ادمین یکی از دکمه‌های منوی اصلی/زیرمنوها رو می‌زنه، هر فلوی نیمه‌کاره‌ی قبلی (FSM) لغو میشه.

@@ -1,3 +1,4 @@
+from datetime import datetime
 import re
 
 from aiogram import Router, F
@@ -302,7 +303,7 @@ async def get_schedule_time(message: Message, state: FSMContext):
             await message.answer("این زمان گذشته. یه زمان در آینده بفرستید.")
             return
 
-    await state.update_data(scheduled_at=target)
+    await state.update_data(scheduled_at=target.isoformat())
     await state.set_state(AddProduct.expire_time)
     await message.answer(
         "مهلت ثبت سفارش تا کی باشه؟ (بعد از این زمان دیگه کسی نمی‌تونه سفارش بده)\n"
@@ -318,7 +319,7 @@ async def get_schedule_time(message: Message, state: FSMContext):
 @router.message(AddProduct.expire_time)
 async def get_expire_time(message: Message, state: FSMContext):
     data = await state.get_data()
-    scheduled_at = data["scheduled_at"]
+    scheduled_at = datetime.fromisoformat(data["scheduled_at"])
     text = message.text.strip()
 
     if text == "-":

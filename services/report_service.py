@@ -14,7 +14,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from sqlalchemy import select
 
-from utils import force_text_cells
+from utils import force_text_cells, fmt_tehran, to_tehran
 
 from db import async_session
 from models.order import Order
@@ -96,7 +96,7 @@ async def get_monthly_net_sales() -> list[tuple[str, float]]:
     for created_at, amount in rows:
         if created_at is None:
             continue
-        key = created_at.strftime("%Y-%m")
+        key = to_tehran(created_at).strftime("%Y-%m")
         totals[key] = totals.get(key, 0) + (amount or 0)
 
     return sorted(totals.items())
@@ -120,7 +120,7 @@ async def get_monthly_sales_by_currency(currency: str) -> list[tuple[str, float]
     for created_at, price in rows:
         if created_at is None:
             continue
-        key = created_at.strftime("%Y-%m")
+        key = to_tehran(created_at).strftime("%Y-%m")
         totals[key] = totals.get(key, 0) + (price or 0)
 
     return sorted(totals.items())
@@ -143,7 +143,7 @@ def build_orders_report_excel(rows: list[dict]) -> BytesIO:
     _style_header(ws)
 
     for r in rows:
-        date_str = r["date"].strftime("%Y-%m-%d %H:%M") if r["date"] else ""
+        date_str = fmt_tehran(r["date"]) if r["date"] else ""
         payment_str = "✅ پرداخت‌شده" if r["paid"] else "❌ پرداخت‌نشده"
         ws.append([date_str, r["products"], r["who"], payment_str])
 

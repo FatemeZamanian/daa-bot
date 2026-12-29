@@ -14,7 +14,7 @@ from aiogram.types import (
 from config import ADMIN_IDS
 from services import order_service, product_service, report_service
 from keyboards.admin import admin_main_menu
-from utils import parse_amount
+from utils import parse_amount, fmt_tehran, IRAN_TZ
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی
@@ -82,7 +82,7 @@ async def _detail_text(group: dict) -> str:
     if total_penalty:
         lines.append(f"• ⚠️ جریمه‌ی قبلی — {total_penalty:,.0f} تومان")
 
-    created = first.created_at.strftime("%Y-%m-%d %H:%M") if first.created_at else "-"
+    created = fmt_tehran(first.created_at)
     lines += [
         "",
         f"💰 مبلغ کل: {group['total']:,.0f} تومان",
@@ -139,7 +139,7 @@ async def list_debtors(message: Message):
     # بلافاصله بعد از لیست، فایل اکسلِ بدهی‌ها هم فرستاده میشه
     rows = await order_service.get_debt_report_rows()
     buf = report_service.build_debts_excel(rows)
-    filename = f"debts_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    filename = f"debts_{datetime.now(IRAN_TZ).strftime('%Y%m%d_%H%M')}.xlsx"
     await message.answer_document(
         BufferedInputFile(buf.read(), filename=filename),
         caption="📊 فایل اکسل بدهی‌ها",

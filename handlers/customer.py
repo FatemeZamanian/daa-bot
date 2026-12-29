@@ -1,6 +1,7 @@
 import logging
 import re
 
+from utils import fmt_tehran
 from aiogram import Router, F
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.filters import StateFilter
@@ -115,6 +116,9 @@ async def continue_profile_collection(message: Message, state: FSMContext):
         await message.answer("و در آخر، <b>شماره تماس</b> رو بفرستید:", parse_mode="HTML")
 
     elif current == ProfileForm.phone.state:
+        if sum(ch.isdigit() for ch in text) < 8:
+            await message.answer("شماره تماس درست نیست. لطفاً فقط شماره رو بفرستید (یا /cancel):")
+            return
         data = await state.get_data()
         await user_service.complete_profile(
             message.from_user.id,
@@ -195,7 +199,7 @@ async def my_orders(message: Message):
         variant_text = f" ({variant})" if variant else ""
         status = "❌ لغوشده توسط ادمین" if o.status == "cancelled" else "✅ فعال"
         stage_label = order_service.STAGE_LABELS.get(o.stage, "")
-        created = o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "-"
+        created = fmt_tehran(o.created_at)
         blocks.append(f"{title}{variant_text}\n{status} | {stage_label} | {created}")
 
     await message.answer("📦 سفارش‌های شما:\n\n" + "\n\n".join(blocks))

@@ -5,7 +5,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 
 from config import ADMIN_IDS
 from services import order_service, product_service
-from utils import parse_amount
+from utils import parse_amount, fmt_tehran
 
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی
@@ -54,7 +54,7 @@ def _order_text(order, product_title: str) -> str:
     variant = " / ".join(x for x in [order.color, order.size] if x)
     variant_text = f" ({variant})" if variant else ""
     name = f"@{order.username}" if order.username else (order.full_name or "کاربر ناشناس")
-    created = order.created_at.strftime("%Y-%m-%d %H:%M") if order.created_at else "-"
+    created = fmt_tehran(order.created_at)
     return f"🧾 سفارش\n📦 {product_title}{variant_text}\n👤 {name}\n🕒 {created}"
 
 

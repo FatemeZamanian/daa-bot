@@ -10,3 +10,7 @@ def customer_main_menu() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="📞 پشتیبانی")],
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
+
+
+def customer_menu_texts() -> set[str]:
+    return {button.text for row in customer_main_menu().keyboard for button in row}

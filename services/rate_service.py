@@ -1,3 +1,4 @@
+from utils import fmt_tehran
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -61,7 +62,7 @@ def format_rates_message(rates: list[ExchangeRate], all_currencies: list[str] | 
         if r is None:
             lines.append(f"• ۱ {currency}: ثبت نشده")
             continue
-        updated = r.updated_at.strftime("%Y-%m-%d %H:%M") if r.updated_at else "-"
+        updated = fmt_tehran(r.updated_at)
         lines.append(f"• ۱ {currency} = {r.rate_to_toman:,.0f} تومان")
         lines.append(f"  آخرین بروزرسانی: {updated}")
     return "\n".join(lines)

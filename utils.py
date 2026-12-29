@@ -1,6 +1,10 @@
 """ابزارهای کوچکِ مشترک بین هندلرها و سرویس‌ها."""
 
 import math
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+IRAN_TZ = ZoneInfo("Asia/Tehran")
 
 _DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -37,3 +41,14 @@ def force_text_cells(wb) -> None:
             for cell in row:
                 if cell.data_type == "f":
                     cell.data_type = "s"
+
+
+def to_tehran(dt: datetime) -> datetime:
+    """زمانِ دیتابیس (UTC) رو به وقتِ تهران می‌بره؛ بدونِ tzinfo یعنی UTC."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(IRAN_TZ)
+
+
+def fmt_tehran(dt: datetime | None) -> str:
+    return to_tehran(dt).strftime("%Y-%m-%d %H:%M") if dt else "-"

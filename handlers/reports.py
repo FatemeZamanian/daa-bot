@@ -1,3 +1,4 @@
+from utils import IRAN_TZ
 from datetime import datetime
 
 from aiogram import F, Router
@@ -40,7 +41,7 @@ async def send_orders_report(callback: CallbackQuery):
         return
 
     buf = report_service.build_orders_report_excel(rows)
-    filename = f"orders_report_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    filename = f"orders_report_{datetime.now(IRAN_TZ).strftime('%Y%m%d_%H%M')}.xlsx"
     await callback.message.answer_document(
         BufferedInputFile(buf.read(), filename=filename),
         caption="🧾 گزارش سفارش‌ها",
@@ -56,7 +57,7 @@ async def send_monthly_net_report(callback: CallbackQuery):
         return
 
     buf = report_service.build_monthly_net_sales_excel(rows)
-    filename = f"monthly_net_sales_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    filename = f"monthly_net_sales_{datetime.now(IRAN_TZ).strftime('%Y%m%d_%H%M')}.xlsx"
     await callback.message.answer_document(
         BufferedInputFile(buf.read(), filename=filename),
         caption="💰 گزارش مبلغ خالص فروش ماهانه",
@@ -81,7 +82,7 @@ async def send_currency_report(callback: CallbackQuery):
         return
 
     buf = report_service.build_currency_sales_excel(currency, rows)
-    filename = f"sales_{currency}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    filename = f"sales_{currency}_{datetime.now(IRAN_TZ).strftime('%Y%m%d_%H%M')}.xlsx"
     await callback.message.answer_document(
         BufferedInputFile(buf.read(), filename=filename),
         caption=f"💱 گزارش فروش ماهانه بر اساس {currency}",

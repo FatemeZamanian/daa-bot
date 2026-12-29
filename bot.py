@@ -8,8 +8,9 @@ from aiogram.types import BotCommand, ErrorEvent
 from config import ADMIN_IDS, BOT_TOKEN, REDIS_URL
 from services.backup_sender import run_backup_sender
 from services.excel_backup import run_excel_backup_sender
-from middlewares import AdminMenuResetState, EnsureUserRegistered
+from middlewares import AdminMenuResetState, EnsureUserRegistered, ProfileFormEscape
 from keyboards.admin import all_menu_texts
+from keyboards.customer import customer_menu_texts
 from db import init_db
 from services import product_service, scheduler
 
@@ -57,6 +58,7 @@ async def main():
     dp.callback_query.outer_middleware(EnsureUserRegistered())
     # باید بعد از middlewareِ FSMِ خودِ aiogram (که تو ساختِ Dispatcher ثبت میشه) بیاد
     dp.update.outer_middleware(AdminMenuResetState(ADMIN_IDS, all_menu_texts()))
+    dp.update.outer_middleware(ProfileFormEscape(customer_menu_texts()))
 
     # ترتیب ثبت روترها مهمه: هندلرهای ادمین قبل از هندلرهای عمومی کاربر بیان بهتره
     dp.include_router(start.router)

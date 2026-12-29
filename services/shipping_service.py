@@ -1,3 +1,4 @@
+from utils import fmt_tehran
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -47,7 +48,7 @@ def format_costs_message(costs: dict[str, ShippingCost]) -> str:
         if row is None:
             lines.append(f"• {method}: هنوز تنظیم نشده")
         else:
-            updated = row.updated_at.strftime("%Y-%m-%d %H:%M") if row.updated_at else "-"
+            updated = fmt_tehran(row.updated_at)
             lines.append(f"• {method}: {row.price:,.0f} تومان (آخرین بروزرسانی: {updated})")
     return "\n".join(lines)
 

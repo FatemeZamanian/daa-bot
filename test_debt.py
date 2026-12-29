@@ -40,4 +40,5 @@ async def main():
         r.payment_mark = "verified"; await s.commit()
     assert (await S.get_user_debt(1))["total"] == 5500
     print("ALL OK")
+    
 asyncio.run(main())

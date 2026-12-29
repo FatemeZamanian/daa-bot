@@ -14,7 +14,7 @@ async_session = async_sessionmaker(engine, expire_on_commit=False)
 
 async def init_db():
     # ایمپورت مدل‌ها قبل از ساخت جدول‌ها ضروریه تا SQLAlchemy اونا رو بشناسه
-    from models import product, order, user, exchange_rate, payment_card, shipping_cost, app_setting  # noqa: F401
+    from models import product, order, user, exchange_rate, payment_card, shipping_cost, shipping_request, app_setting  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -55,6 +55,9 @@ async def _ensure_products_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE products ADD COLUMN IF NOT EXISTS order_disabled BOOLEAN NOT NULL DEFAULT FALSE"
         )
+        await conn.exec_driver_sql(
+            "ALTER TABLE products ADD COLUMN IF NOT EXISTS group_photo_ids TEXT"
+        )
         return
 
     if engine.dialect.name != "sqlite":
@@ -80,6 +83,8 @@ async def _ensure_products_columns(conn) -> None:
         await conn.exec_driver_sql(
             "ALTER TABLE products ADD COLUMN is_freight BOOLEAN NOT NULL DEFAULT 0"
         )
+    if "group_photo_ids" not in columns:
+        await conn.exec_driver_sql("ALTER TABLE products ADD COLUMN group_photo_ids TEXT")
     if "order_disabled" not in columns:
         await conn.exec_driver_sql(
             "ALTER TABLE products ADD COLUMN order_disabled BOOLEAN NOT NULL DEFAULT 0"

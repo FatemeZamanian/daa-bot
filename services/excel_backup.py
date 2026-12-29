@@ -42,6 +42,7 @@ from models.order import Order
 from models.payment_card import PaymentCard
 from models.product import Product
 from models.shipping_cost import ShippingCost
+from models.shipping_request import ShippingRequest
 from models.user import BotUser
 from utils import force_text_cells
 
@@ -418,28 +419,18 @@ def build_backup_workbook(data: dict, generated_at: datetime, include_extra: boo
     )
 
     # --- ۴) درخواست‌های ارسال (پست/ماهکس) - جدا از سفارش‌های کالا ---
-    rows = []
-    for o, title, is_freight in data["orders"]:
-        method = shipping_method_of(title, is_freight)
-        if o.status != "active" or not method:
-            continue
-        u = users.get(o.user_id)
-        inv_status, detail = order_invoice_status(o)
-        rows.append(
-            [
-                o.id, _fmt_dt(o.created_at), _who(o.username, o.full_name, o.user_id),
-                (u.real_name if u and u.real_name else o.full_name or ""), (u.phone if u and u.phone else ""),
-                (u.address if u and u.address else ""), method,
-                o.invoiced_amount if o.invoiced_amount is not None else "",
-                inv_status, detail, order_invoice_id.get(o.id, ""),
-            ]
-        )
+    status_labels = {"pending": "در انتظار", "approved": "تایید شده", "rejected": "رد شده"}
+    rows = [
+        [
+            r.id, _fmt_dt(r.created_at), _who(r.username, r.full_name, r.user_id),
+            r.real_name or "", r.phone or "", r.address or "", r.method, status_labels.get(r.status, r.status),
+        ]
+        for r in data.get("ship_requests", [])
+    ]
     _write_sheet(
         wb, "درخواست‌های ارسال",
-        ["شناسه سفارش", "تاریخ درخواست", "یوزرنیم", "نام", "تلفن", "آدرس", "نوع ارسال", "هزینه ارسال (تومان)",
-         "وضعیت فاکتور", "جزئیات پرداخت", "شناسه فاکتور"],
-        rows, [10, 17, 22, 20, 16, 45, 12, 18, 18, 32, 12],
-        money_cols=(8,), status_col=9, total_cols=(8,), total_label="جمع کل",
+        ["شناسه", "تاریخ درخواست", "یوزرنیم", "نام", "تلفن", "آدرس", "نوع ارسال", "وضعیت"],
+        rows, [10, 18, 22, 22, 16, 45, 14, 14],
     )
 
     if include_extra:
@@ -551,9 +542,7 @@ def build_backup_workbook(data: dict, generated_at: datetime, include_extra: boo
         "current_orders": sum(
             1 for o, t, f in data["orders"] if o.status == "active" and not shipping_method_of(t, f)
         ),
-        "shipping_requests": sum(
-            1 for o, t, f in data["orders"] if o.status == "active" and shipping_method_of(t, f)
-        ),
+        "shipping_requests": sum(1 for r in data.get("ship_requests", []) if r.status == "pending"),
         "invoices": len(invoices),
         "paid_invoices": sum(1 for r in invoices if r["status"] == PAY_PAID),
         "unpaid_invoices": len(unpaid),
@@ -583,6 +572,7 @@ async def _load_data() -> dict:
             "users": list((await session.execute(select(BotUser).order_by(BotUser.created_at))).scalars().all()),
             "cards": list((await session.execute(select(PaymentCard).order_by(PaymentCard.id))).scalars().all()),
             "rates": list((await session.execute(select(ExchangeRate).order_by(ExchangeRate.currency))).scalars().all()),
+            "ship_requests": list((await session.execute(select(ShippingRequest).order_by(ShippingRequest.id))).scalars().all()),
             "shipping": list((await session.execute(select(ShippingCost).order_by(ShippingCost.method))).scalars().all()),
             "settings": [
                 a for a in (await session.execute(select(AppSetting).order_by(AppSetting.key))).scalars().all()

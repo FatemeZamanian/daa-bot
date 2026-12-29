@@ -41,5 +41,7 @@ class Product(Base):
     expires_at = Column(DateTime, nullable=True)
     posted = Column(Boolean, nullable=False, default=False)
     group_message_id = Column(Integer, nullable=True)
+    # آیدیِ پیام‌های عکسِ پست در گروه (JSON)، برای پاک کردنشون موقع غیرفعال‌سازی
+    group_photo_ids = Column(Text, nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

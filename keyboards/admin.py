@@ -46,6 +46,7 @@ def invoice_type_menu() -> ReplyKeyboardMarkup:
 def freight_menu() -> ReplyKeyboardMarkup:
     keyboard = [
         [KeyboardButton(text="🚛 ارسال باربری")],
+        [KeyboardButton(text="📋 درخواست‌های ارسال")],
         [KeyboardButton(text="📮 هزینه ارسال (پست/ماهکس)")],
         [KeyboardButton(text=BACK_BUTTON)],
     ]

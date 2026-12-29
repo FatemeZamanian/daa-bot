@@ -1,3 +1,4 @@
+import logging
 """
 مدیریت سریعِ محصولاتِ فعال (پست‌شده در گروه و هنوز از نظر زمانی منقضی نشده).
 
@@ -17,6 +18,7 @@ from config import ADMIN_IDS
 from keyboards.products import active_product_panel_keyboard, edit_products_keyboard
 from services import product_service, scheduler
 
+logger = logging.getLogger(__name__)
 router = Router()
 # این روتر فقط برای ادمین‌هاست و فقط توی پیوی
 router.message.filter(F.from_user.id.in_(ADMIN_IDS))
@@ -109,11 +111,33 @@ async def active_toggle_disabled(callback: CallbackQuery):
 
     from handlers.orders import refresh_product_message
 
-    await refresh_product_message(callback.bot, product_id)
+    # جواب رو همین اول می‌دیم چون کارِ گروه ممکنه طول بکشه
+    await callback.answer("⏳ در حال انجام...")
+
+    note = ""
+    try:
+        if updated.order_disabled:
+            if await product_service.remove_from_group(callback.bot, updated):
+                msg = "⛔ محصول غیرفعال و از گروه برداشته شد."
+                if product.group_message_id and not product.group_photo_ids and product.images:
+                    note = "\nاین پست قدیمیه؛ عکس‌هاش رو خودتون از گروه پاک کنید."
+            else:
+                await refresh_product_message(callback.bot, product_id)
+                msg = "⛔ محصول غیرفعال شد، ولی پست از گروه پاک نشد."
+                note = "\nدسترسیِ «حذف پیام» ربات رو چک کنید یا دستی پاکش کنید."
+        else:
+            if updated.group_message_id:
+                await refresh_product_message(callback.bot, product_id)
+            elif updated.posted and not product_service.is_expired(updated):
+                await product_service.post_to_group(callback.bot, updated)
+            msg = "✅ محصول فعال شد."
+    except Exception:
+        logger.exception("به‌روزرسانی پست محصول #%s در گروه شکست خورد", product_id)
+        msg = "⚠️ وضعیت ذخیره شد ولی ارسال به گروه شکست خورد."
+        note = "\nیک بار غیرفعال و دوباره فعالش کنید."
 
     await _show_panel(callback.message, product_id, edit=True)
-    msg = "⛔ سفارش‌گیری غیرفعال شد." if updated.order_disabled else "✅ سفارش‌گیری فعال شد."
-    await callback.answer(msg)
+    await callback.message.answer(msg + note)
 
 
 @router.callback_query(F.data.startswith("active_expires:"))

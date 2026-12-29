@@ -1,3 +1,4 @@
+import logging
 import json
 from datetime import datetime
 
@@ -56,6 +57,9 @@ def get_currency_symbol(currency: str | None) -> str:
     if not currency:
         return ""
     return CURRENCY_SYMBOLS.get(currency, currency)
+
+
+logger = logging.getLogger(__name__)
 
 
 async def create_product(
@@ -212,7 +216,7 @@ async def get_available_products() -> list[Product]:
 
     available = []
     for product in await get_posted_products():
-        if is_expired(product):
+        if is_expired(product) or product.order_disabled:
             continue
         if await order_service.is_sold_out(product.id):
             continue
@@ -368,16 +372,17 @@ async def post_to_group(bot: Bot, product: Product):
     from config import GROUP_ID
 
     images = get_images(product)
-    caption = await build_caption(product)
+    photo_ids: list[int] = []
+    caption = await build_caption_with_buyers(product)
     keyboard = order_keyboard_for_product(product)
 
     if images:
         if len(images) == 1:
-            await bot.send_photo(GROUP_ID, images[0])
+            photo_ids = [(await bot.send_photo(GROUP_ID, images[0])).message_id]
         else:
             from aiogram.types import InputMediaPhoto
             media = [InputMediaPhoto(media=img) for img in images]
-            await bot.send_media_group(GROUP_ID, media=media)
+            photo_ids = [m.message_id for m in await bot.send_media_group(GROUP_ID, media=media)]
         
         sent = await bot.send_message(
             GROUP_ID, 
@@ -394,7 +399,28 @@ async def post_to_group(bot: Bot, product: Product):
         )
 
     await mark_posted(product.id, sent.message_id)
+    await update_product(product.id, group_photo_ids=json.dumps(photo_ids))
     return sent
+
+
+async def remove_from_group(bot: Bot, product: Product) -> bool:
+    """پستِ محصول (متن و عکس‌ها) رو از گروه پاک می‌کنه. اگه متنِ پست پاک نشه False برمی‌گردونه."""
+    from config import GROUP_ID
+
+    if not product.group_message_id:
+        return True
+    try:
+        await bot.delete_message(GROUP_ID, product.group_message_id)
+    except Exception:
+        logger.warning("پاک کردن پست محصول #%s از گروه شکست خورد", product.id, exc_info=True)
+        return False
+    for message_id in json.loads(product.group_photo_ids or "[]"):
+        try:
+            await bot.delete_message(GROUP_ID, message_id)
+        except Exception:
+            logger.warning("پاک کردن عکس محصول #%s شکست خورد", product.id, exc_info=True)
+    await update_product(product.id, group_message_id=None, group_photo_ids=None)
+    return True
 
 
 async def restore_order_buttons(bot: Bot) -> None:

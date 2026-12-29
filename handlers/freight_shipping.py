@@ -1,10 +1,9 @@
 """
-درخواست ارسال توسط مشتری.
+درخواست ارسال.
 
-مشتری از منوی «🚚 درخواست ارسال» (بعد از تکمیل اجباریِ نام/آدرس/تلفن) نوع ارسالش
-(پست یا ماهکس) رو انتخاب می‌کنه؛
-بلافاصله فاکتورِ هزینه‌ی همون روش (طبق هزینه‌ای که ادمین در «📮 هزینه ارسال» تنظیم
-کرده) براش ارسال میشه تا پرداخت کنه.
+مشتری از منوی «🚚 درخواست ارسال» (بعد از تکمیل اجباریِ نام/آدرس/تلفن) روش ارسال رو
+انتخاب می‌کنه و درخواستش ذخیره میشه (بدون فاکتور، هزینه یا رسید).
+ادمین از «📋 درخواست‌های ارسال» تایید یا ردش می‌کنه.
 """
 
 import logging
@@ -14,50 +13,27 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import ADMIN_IDS
-from services import order_service, product_service, shipping_service, user_service
+from services import shipping_request_service, user_service
+from utils import fmt_tehran
 
 logger = logging.getLogger(__name__)
 
 router = Router()
-# این روتر مخصوصِ خودِ مشتریه (نه ادمین) و فقط توی پیوی کار می‌کنه
+# فقط توی پیوی کار می‌کنه
 router.message.filter(F.chat.type == "private")
 router.callback_query.filter(F.message.chat.type == "private")
 
-_METHODS = {"post": "پست", "mahex": "ماهکس"}
-
-# کاربرهایی که همین الان فاکتورِ ارسالشون در حال ساخته‌شدنه. دو کلیکِ پشت‌سرهم (قبل از اینکه دکمه‌ها
-# برداشته بشن) قبلاً دو فاکتورِ هزینه‌ی ارسال می‌ساخت.
-_in_progress: set[int] = set()
+_METHODS = {"post": "پست", "mahex": "ماهکس", "inperson": "حضوری", "courier": "پیک"}
+_ICONS = {"post": "📮", "mahex": "🚌", "inperson": "🏬", "courier": "🛵"}
 
 
 async def send_shipping_options(bot, chat_id: int) -> None:
-    """گزینه‌های نوع ارسال (پست/ماهکس) به‌همراه هزینه‌شون رو برای کاربر می‌فرسته."""
-    costs = await shipping_service.get_all_costs()
-    rows = []
-    for code, label in _METHODS.items():
-        row = costs.get(label)
-        if row is None:
-            continue
-        icon = "📮" if code == "post" else "🚌"
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"{icon} {label} — {row.price:,.0f} تومان",
-                    callback_data=f"reqship:{code}",
-                )
-            ]
-        )
-
-    if not rows:
-        await bot.send_message(
-            chat_id, "⚠️ هزینه‌ی ارسال هنوز توسط ادمین تنظیم نشده. لطفاً با پشتیبانی تماس بگیرید."
-        )
-        return
-
+    rows = [
+        [InlineKeyboardButton(text=f"{_ICONS[code]} {label}", callback_data=f"reqship:{code}")]
+        for code, label in _METHODS.items()
+    ]
     await bot.send_message(
-        chat_id,
-        "🚚 نوع ارسال رو انتخاب کنید. بعد از انتخاب، فاکتور هزینه‌ی ارسال براتون ارسال میشه تا پرداخت کنید:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        chat_id, "🚚 روش ارسال رو انتخاب کنید:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
     )
 
 
@@ -94,58 +70,59 @@ async def customer_pick_shipping_method(callback: CallbackQuery, state: FSMConte
         await callback.answer()
         return
 
-    if callback.from_user.id in _in_progress:
-        await callback.answer("⏳ فاکتورتون در حال آماده‌سازیه، چند لحظه صبر کنید.", show_alert=True)
-        return
-    _in_progress.add(callback.from_user.id)
+    user = callback.from_user
+    await shipping_request_service.save_request(user.id, user.username, user.full_name, label)
+    await callback.answer("درخواست ثبت شد ✅")
     try:
-        await _create_shipping_invoice(callback, label)
-    finally:
-        _in_progress.discard(callback.from_user.id)
-
-
-async def _create_shipping_invoice(callback: CallbackQuery, label: str) -> None:
-    cost = await shipping_service.get_cost(label)
-    if cost is None:
-        await callback.answer("هزینه‌ی این روش هنوز تنظیم نشده.", show_alert=True)
-        return
-
-    card = await shipping_service.get_shipping_card()
-    if card is None:
-        await callback.answer("فعلاً امکان صدور فاکتور نیست. لطفاً با پشتیبانی تماس بگیرید.", show_alert=True)
-        return
-
-    # دکمه‌ها رو برمی‌داریم تا دوباره کلیک نشن
-    try:
-        await callback.message.edit_text(f"✅ نوع ارسال: {label}\nدر حال آماده‌سازیِ فاکتورتون...")
+        await callback.message.edit_text(f"✅ درخواست ارسال شما ثبت شد.\nروش ارسال: {label}\nمنتظر تایید ادمین باشید.")
     except Exception:
         pass
-    await callback.answer()
 
-    user = callback.from_user
-    shipping_product = await product_service.create_product(
-        title=f"📦 هزینه ارسال ({label})",
-        description=None,
-        price=cost,
-        currency="تومان",
-        max_orders=None,
-        images=[],
-        card_id=card.id,
-        is_misc=True,
-        is_freight=True,
-    )
-    order, _ = await order_service.create_order(
-        product_id=shipping_product.id,
-        user_id=user.id,
-        username=user.username,
-        full_name=user.full_name,
-    )
-    if order is None:
-        await callback.message.answer("⚠️ مشکلی تو ثبت درخواست پیش اومد، دوباره امتحان کنید.")
+
+# ==================== بخش ادمین ====================
+
+PAGE = 30
+
+
+@router.message(F.text == "📋 درخواست‌های ارسال", F.from_user.id.in_(ADMIN_IDS))
+async def list_requests(message: Message, state: FSMContext):
+    await state.clear()
+    requests = await shipping_request_service.get_pending()
+    if not requests:
+        await message.answer("درخواست ارسالِ در انتظاری وجود ندارد.")
         return
 
-    result = await order_service.confirm_orders_and_invoice([order.id], callback.bot)
-    if not result["invoiced"]:
-        # سفارشِ نیمه‌کاره‌ی محصولِ مخفی هیچ‌وقت تو لیستِ تاییدِ ادمین نمیاد؛ پاکش می‌کنیم تا بی‌صاحب نمونه
-        await order_service.delete_orders([order.id])
-        await callback.message.answer("⚠️ ارسالِ فاکتور با مشکل مواجه شد. لطفاً چند لحظه بعد دوباره امتحان کنید.")
+    for r in requests[:PAGE]:
+        who = f"@{r.username}" if r.username else (r.full_name or str(r.user_id))
+        text = (
+            f"📦 درخواست #{r.id}\n👤 {who}\nنام: {r.real_name or '—'}\nتلفن: {r.phone or '—'}\n"
+            f"آدرس: {(r.address or '—')[:1000]}\n🚚 روش ارسال: {r.method}\n🕒 {fmt_tehran(r.created_at)}"
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ تایید", callback_data=f"shipreq:approved:{r.id}"),
+            InlineKeyboardButton(text="❌ رد", callback_data=f"shipreq:rejected:{r.id}"),
+        ]])
+        await message.answer(text, reply_markup=keyboard, parse_mode=None)
+    if len(requests) > PAGE:
+        await message.answer(f"{len(requests) - PAGE} درخواست دیگه مونده؛ بعد از بررسیِ این‌ها دوباره دکمه رو بزنید.")
+
+
+@router.callback_query(F.data.startswith("shipreq:"), F.from_user.id.in_(ADMIN_IDS))
+async def decide_request(callback: CallbackQuery):
+    _, status, request_id = callback.data.split(":")
+    request = await shipping_request_service.decide(int(request_id), status)
+    if request is None:
+        await callback.answer("این درخواست قبلاً بررسی شده.", show_alert=True)
+        return
+
+    result = "✅ تایید شد" if status == "approved" else "❌ رد شد"
+    await callback.answer(result)
+    try:
+        await callback.message.edit_text(f"{callback.message.text}\n\n{result}", parse_mode=None)
+    except Exception:
+        pass
+    try:
+        await callback.bot.send_message(request.user_id, f"درخواست ارسال شما ({request.method}) {result}.")
+    except Exception:
+        logger.warning("اطلاع‌رسانیِ درخواست ارسال #%s به کاربر شکست خورد", request.id, exc_info=True)
+        await callback.message.answer("⚠️ پیام به کاربر ارسال نشد.")
